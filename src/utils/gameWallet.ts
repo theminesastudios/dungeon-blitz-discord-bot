@@ -930,6 +930,9 @@ export async function recordPackPurchase(
 				{ packUsedCents: { $lte: maxUsedCents } },
 				{ packUsedCents: { $exists: false } },
 			] },
+			// Free packs are one-time claims; the uniqueness check belongs in the atomic write,
+			// not only in the balance read that races another click.
+			...(purchase.priceCents === 0 ? [{ "packPurchases.packId": { $ne: purchase.packId } }] : []),
 		],
 	} as Filter<RawLinkedProfile>;
 	const update = {
