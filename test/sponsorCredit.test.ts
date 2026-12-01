@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { maxUsedCentsBeforeCharge } from "../src/utils/sponsorPacks.js";
+import { maxUsedCentsBeforeCharge, spendableRoyalSigils } from "../src/utils/sponsorPacks.js";
 import {
 	buildSponsorHistory,
 	estimatedSponsorshipHistory,
@@ -76,6 +76,23 @@ assert.ok(charges(1_300, 4_000, 2_500), "$27 left buys the $25 Hero Pack after $
 assert.ok(charges(0, 2_500, 2_500), "a first purchase may spend the whole balance");
 assert.ok(charges(1_500, 4_000, 2_500), "spending exactly the rest is affordable");
 assert.ok(!charges(1_600, 4_000, 2_500), "$24 left cannot buy the $25 Hero Pack");
+
+// `/daily` earnings are Royal Sigils in the same account balance, including when the player
+// has already spent every donated or admin-granted sigil.
+assert.equal(
+	spendableRoyalSigils({ sponsoredCents: 2_500, bonusCents: 0, dailyCents: 1, usedCents: 2_500 }),
+	1,
+);
+assert.equal(
+	spendableRoyalSigils({ sponsoredCents: null, bonusCents: 0, dailyCents: 7, usedCents: 2_500 }),
+	0,
+	"past pack spending is covered before new daily credit becomes spendable",
+);
+assert.equal(
+	spendableRoyalSigils({ sponsoredCents: null, bonusCents: 100, dailyCents: 7, usedCents: 50 }),
+	57,
+	"daily and admin credit stay spendable even when donations cannot be read",
+);
 
 // GitHub's activity log unreadable: an active sponsorship is counted from the sponsorship itself
 // (the estimate is already the total, here $40), and a cancelled one is not estimated at all.

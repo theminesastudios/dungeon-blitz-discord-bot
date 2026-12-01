@@ -28,6 +28,7 @@ import {
 	type SponsorHistory,
 } from "./sponsorHistory.js";
 import { getSponsorDonationInfo } from "./githubSponsors.js";
+import { getDailyRoyalSigilTotal } from "./dailyReward.js";
 
 export type { GameCharacterOption } from "./gameRewards.js";
 
@@ -432,10 +433,26 @@ export type SponsorCredit = {
 	history?: SponsorHistory;
 	/** Admin-granted bonus credit that is added on top of the donation total. */
 	bonusCents: number;
+	/** Royal Sigils earned from `/daily`, spent or not. */
+	dailyCents: number;
 	usedCents: number;
 	balanceCents: number | null;
 	purchases: PackPurchase[];
 };
+
+/** Spendable Royal Sigils from donations, admin credit and dailies after pack purchases. */
+export function spendableRoyalSigils(input: {
+	sponsoredCents: number | null;
+	bonusCents: number;
+	dailyCents: number;
+	usedCents: number;
+}): number | null {
+	const earnedCents = input.bonusCents + input.dailyCents;
+	if (input.sponsoredCents === null) {
+		return earnedCents > 0 ? Math.max(0, earnedCents - input.usedCents) : null;
+	}
+	return Math.max(0, input.sponsoredCents + earnedCents - input.usedCents);
+}
 
 async function currentGithubSponsorshipHistory(githubUsername: string): Promise<SponsorHistory | null> {
 	const sponsorship = await getSponsorDonationInfo(githubUsername);
@@ -445,9 +462,9 @@ async function currentGithubSponsorshipHistory(githubUsername: string): Promise<
 
 /**
  * A player's Royal Sigils: 100 for every $1 they have paid on GitHub Sponsors (monthly and
- * one-time) and Patreon, plus admin-granted bonus, minus what they have spent on packs. The
- * history is stored on the profile each time it is read, and a source that cannot be reached
- * falls back to its stored events, so an outage never empties a balance.
+ * one-time) and Patreon, plus admin-granted bonus and `/daily` earnings, minus what they have
+ * spent on packs. The history is stored on the profile each time it is read, and a source that
+ * cannot be reached falls back to its stored events, so an outage never empties a balance.
  */
 export async function getSponsorCredit(
 	discordId: string,
@@ -456,10 +473,11 @@ export async function getSponsorCredit(
 	const profile = await getPlayerProfile(`profile:${normalized}`);
 	if (!profile?.discordUserId) return null;
 
-	const [ledger, loaded, stored] = await Promise.all([
+	const [ledger, loaded, stored, dailyCents] = await Promise.all([
 		getPackLedger(normalized),
 		loadSponsorHistory({ discordId: normalized, githubUsername: profile.githubUsername }),
 		getStoredSponsorHistory(normalized).catch(() => null),
+		getDailyRoyalSigilTotal(normalized).catch(() => 0),
 	]);
 	let history: SponsorHistory | null = loaded.history;
 	if (loaded.errors.length > 0) {
@@ -486,14 +504,15 @@ export async function getSponsorCredit(
 		sponsoredCents,
 		...(history ? { history } : {}),
 		bonusCents: ledger.bonusCents,
+		dailyCents,
 		usedCents: ledger.usedCents,
-		// Unknown donations only hide the donated part; bonus is always spendable.
-		balanceCents:
-			sponsoredCents === null
-				? (ledger.bonusCents > 0
-					? Math.max(0, ledger.bonusCents - ledger.usedCents)
-					: null)
-				: Math.max(0, sponsoredCents + ledger.bonusCents - ledger.usedCents),
+		// Unknown donations only hide the donated part; daily and bonus credit stay spendable.
+		balanceCents: spendableRoyalSigils({
+			sponsoredCents,
+			bonusCents: ledger.bonusCents,
+			dailyCents,
+			usedCents: ledger.usedCents,
+		}),
 		purchases: ledger.purchases,
 	};
 }
@@ -779,6 +798,7 @@ export async function purchaseSponsorPack(
 				isSponsor: profile.isSponsor === true,
 				sponsoredCents: null,
 				bonusCents: ledger.bonusCents,
+				dailyCents: 0,
 				usedCents: ledger.usedCents,
 				balanceCents:
 					ledger.bonusCents > 0 ? ledger.bonusCents - ledger.usedCents : null,
@@ -789,7 +809,7 @@ export async function purchaseSponsorPack(
 
 	const credit = await getSponsorCredit(discordId);
 	if (!credit) return { status: "no-profile" };
-	if (!credit.isSponsor) return { status: "not-sponsor" };
+	if (!credit.isSponsor && credit.bonusCents <= 0 && credit.dailyCents <= 0) return { status: "not-sponsor" };
 	if (credit.balanceCents === null) return { status: "credit-unknown" };
 	if (credit.balanceCents < pack.priceCents) {
 		return { status: "insufficient", pack, balanceCents: credit.balanceCents };
@@ -900,6 +920,7 @@ async function claimBoosterPack(
 			isSponsor: false,
 			sponsoredCents: null,
 			bonusCents: 0,
+			dailyCents: 0,
 			usedCents: 0,
 			balanceCents: null,
 			purchases: [purchase],

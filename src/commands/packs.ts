@@ -597,7 +597,7 @@ async function respondWithPurchase(
 		case "not-sponsor":
 			return editReply({
 				content:
-					"Royal Sigils come from donations. Sponsor The Minesa Studios on GitHub Sponsors or Patreon first!",
+					"You need Royal Sigils first — claim `/daily` or sponsor The Minesa Studios on GitHub Sponsors or Patreon.",
 				flags: InteractionFlags.Ephemeral,
 			});
 		case "credit-unknown":
@@ -821,7 +821,7 @@ async function handleHistory(interaction: MessageComponentInteraction) {
 			[
 				`## ${emoji("item_royal_sigil")} Your Royal Sigils`,
 				`**Balance:** ${credit.balanceCents === null ? "unknown" : formatCredits(credit.balanceCents)}`,
-				`-# Donated ${credit.sponsoredCents === null ? "unknown" : formatCredits(credit.sponsoredCents)}${credit.bonusCents > 0 ? ` · bonus ${formatCredits(credit.bonusCents)}` : ""} · spent ${formatCredits(credit.usedCents)}`,
+				`-# Donated ${credit.sponsoredCents === null ? "unknown" : formatCredits(credit.sponsoredCents)}${credit.bonusCents > 0 ? ` · bonus ${formatCredits(credit.bonusCents)}` : ""}${credit.dailyCents > 0 ? ` · daily ${formatCredits(credit.dailyCents)}` : ""} · spent ${formatCredits(credit.usedCents)}`,
 			].join("\n"),
 		),
 	);

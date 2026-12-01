@@ -59,7 +59,7 @@ import {
   grantUserSelect,
 } from "../src/commands/grant.js";
 import { lobbyCommand } from "../src/commands/lobby.js";
-import { dailyCommand, handleDailyAutocomplete } from "../src/commands/daily.js";
+import { dailyCommand } from "../src/commands/daily.js";
 import { errorMessage, logError, logInfo, startTimer } from "../src/utils/logger.js";
 
 const applicationId = process.env.DISCORD_APPLICATION_ID?.trim();
@@ -176,7 +176,6 @@ const modalModules: ModalModule[] = [
 const autocompleteModules: AutocompleteModule[] = [
   { command: "admin", handler: handleAdminAutocomplete },
   { command: "player", handler: handlePlayerAutocomplete },
-  { command: "daily", handler: handleDailyAutocomplete },
 ];
 
 /**

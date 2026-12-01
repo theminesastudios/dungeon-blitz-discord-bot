@@ -68,7 +68,7 @@ for (const [subcommand, wording] of [
 	assert.match(String((reply as { content?: string } | null)?.content), wording);
 }
 
-// `/daily` takes one optional, autocompleted character.
+// `/daily` is account-level Royal Sigil credit, so it has no character option.
 const daily = dailyCommand.data.toJSON() as {
 	name: string;
 	default_member_permissions?: string | null;
@@ -76,8 +76,6 @@ const daily = dailyCommand.data.toJSON() as {
 };
 assert.equal(daily.name, "daily");
 assert.equal(daily.default_member_permissions ?? null, null);
-assert.deepEqual(daily.options?.map((option) => [option.name, option.required ?? false, option.autocomplete]), [
-	["character", false, true],
-]);
+assert.deepEqual(daily.options ?? [], []);
 
 console.log("lobbyCommand: ok");

@@ -937,7 +937,9 @@ export async function recordPackPurchase(
 			$inc: { packUsedCents: purchase.priceCents },
 			// MongoDB's $push typing is overly strict on Document intersections.
 			$push: { packPurchases: purchase },
+			$setOnInsert: { _id: normalized, userId: normalized },
 		} as never,
+		{ upsert: true, returnDocument: "after" },
 	);
 	return updated !== null;
 }

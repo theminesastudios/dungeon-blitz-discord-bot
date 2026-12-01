@@ -70,8 +70,17 @@ async function getDailyCollection(): Promise<DailyCollection> {
 }
 
 export type DailyClaim =
-	| { status: "claimed"; streak: number; reward: number; previous: DailyClaimDocument | null; claimedAtMs: number }
+	| { status: "claimed"; streak: number; reward: number; totalSigils: number; claimedAtMs: number }
 	| { status: "cooldown"; streak: number; nextClaimAtMs: number };
+
+/** Every Royal Sigil this Discord account has earned from dailies, spent or not. */
+export async function getDailyRoyalSigilTotal(discordId: string): Promise<number> {
+	const id = discordId.trim();
+	if (!id) return 0;
+	const collection = await getDailyCollection();
+	const state = await collection.findOne({ _id: id });
+	return Math.max(0, Math.floor(state?.totalSigils ?? 0));
+}
 
 /**
  * Records a claim now, or reports when the next one opens. The write is conditional on the
@@ -106,20 +115,5 @@ export async function recordDailyClaim(discordId: string, nowMs = Date.now()): P
 		);
 		if (written.matchedCount !== 1) return cooldown(await collection.findOne({ _id: id }));
 	}
-	return { status: "claimed", streak, reward, previous, claimedAtMs: nowMs };
-}
-
-/** Undoes a claim the game server refused to pay, so the player can claim again now. */
-export async function undoDailyClaim(
-	discordId: string,
-	claim: Extract<DailyClaim, { status: "claimed" }>,
-): Promise<boolean> {
-	const id = discordId.trim();
-	const collection = await getDailyCollection();
-	if (!claim.previous) {
-		return (await collection.deleteOne({ _id: id, lastClaimAtMs: claim.claimedAtMs })).deletedCount === 1;
-	}
-	const { _id, ...fields } = claim.previous;
-	const written = await collection.updateOne({ _id: id, lastClaimAtMs: claim.claimedAtMs }, { $set: fields });
-	return written.matchedCount === 1;
+	return { status: "claimed", streak, reward, totalSigils: next.totalSigils, claimedAtMs: nowMs };
 }
