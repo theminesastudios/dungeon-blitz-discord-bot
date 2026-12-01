@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { MiniDatabase } from "@minesa-org/mini-interaction";
 
 /**
@@ -296,7 +297,8 @@ function sponsorCacheTtlMs(): number {
 	return Number.isFinite(configured) && configured >= 60_000 ? Math.round(configured) : DEFAULT_CACHE_TTL_MS;
 }
 
-type SponsorSourceSnapshot<T> = { fetchedAtMs: number; entries: T[] };
+type SponsorSourceSnapshot<T> = { fetchedAtMs: number; entries: T[]; refreshAttemptedAtMs?: number };
+type SponsorSourceResult<T> = { entries: T[]; fetchedAtMs: number; stale: boolean };
 
 let sponsorSnapshotDb: MiniDatabase | null | undefined;
 
@@ -325,10 +327,37 @@ async function loadPersistedSnapshot<T>(key: string, valid: (entry: unknown) => 
 	return readSnapshot(await db.get(key).catch(() => null), valid);
 }
 
-async function savePersistedSnapshot<T>(key: string, entries: T[]): Promise<void> {
+async function savePersistedSnapshot<T>(key: string, entries: T[]): Promise<boolean> {
+	const db = getSponsorSnapshotDb();
+	if (!db) return false;
+	return db.set(key, { fetchedAtMs: Date.now(), entries }).catch(() => false);
+}
+
+function snapshotConfigHash(value: string): string {
+	return createHash("sha256").update(value).digest("hex").slice(0, 16);
+}
+
+function githubSnapshotKey(): string {
+	return `system:sponsor-history:github-activities:${snapshotConfigHash(githubTargets().join(","))}`;
+}
+
+function patreonSnapshotKey(): string {
+	const campaign = process.env.PATREON_CAMPAIGN_ID?.trim() ?? "";
+	return `system:sponsor-history:patreon-members:${snapshotConfigHash(campaign)}`;
+}
+
+async function loadRefreshAttempt(key: string): Promise<number> {
+	const db = getSponsorSnapshotDb();
+	if (!db) return 0;
+	const value = await db.get(`${key}:refresh-attempt`).catch(() => null);
+	const atMs = Number((value as { atMs?: unknown } | null)?.atMs);
+	return Number.isFinite(atMs) ? atMs : 0;
+}
+
+async function markRefreshAttempt(key: string): Promise<void> {
 	const db = getSponsorSnapshotDb();
 	if (!db) return;
-	await db.set(key, { fetchedAtMs: Date.now(), entries }).catch(() => false);
+	await db.set(`${key}:refresh-attempt`, { atMs: Date.now() }).catch(() => false);
 }
 
 function fresh<T>(snapshot: SponsorSourceSnapshot<T> | null): snapshot is SponsorSourceSnapshot<T> {
@@ -346,24 +375,36 @@ async function cachedSponsorSource<T>(input: {
 	valid: (entry: unknown) => entry is T;
 	fetchFresh: () => Promise<T[]>;
 	setMemory: (snapshot: SponsorSourceSnapshot<T>) => void;
-}): Promise<T[]> {
-	if (fresh(input.memory)) return input.memory.entries;
+}): Promise<SponsorSourceResult<T>> {
+	if (fresh(input.memory)) return { entries: input.memory.entries, fetchedAtMs: input.memory.fetchedAtMs, stale: false };
 	const persisted = await loadPersistedSnapshot(input.key, input.valid);
 	if (fresh(persisted)) {
 		input.setMemory(persisted);
-		return persisted.entries;
+		return { entries: persisted.entries, fetchedAtMs: persisted.fetchedAtMs, stale: false };
 	}
+
+	// A failed upstream read must not restart the fan-out on every shop click. The
+	// persisted attempt is best-effort (not a lock), but it stops sequential retries
+	// and the common serverless burst once the first instance has written it.
+	const lastAttemptAtMs = await loadRefreshAttempt(input.key);
+	if (persisted && Date.now() - lastAttemptAtMs < sponsorCacheTtlMs()) {
+		input.setMemory(persisted);
+		return { entries: (persisted as SponsorSourceSnapshot<T>).entries, fetchedAtMs: (persisted as SponsorSourceSnapshot<T>).fetchedAtMs, stale: true };
+	}
+	await markRefreshAttempt(input.key);
+
 	try {
 		const entries = await input.fetchFresh();
 		const snapshot = { fetchedAtMs: Date.now(), entries };
 		input.setMemory(snapshot);
-		await savePersistedSnapshot(input.key, entries);
-		return entries;
+		const stored = await savePersistedSnapshot(input.key, entries);
+		if (!stored) console.warn(`[sponsorHistory] ${input.key} refreshed but could not be stored in the shared snapshot.`);
+		return { entries, fetchedAtMs: snapshot.fetchedAtMs, stale: false };
 	} catch (error) {
 		if (persisted) {
 			console.warn(`[sponsorHistory] ${input.key} refresh failed; using the last good snapshot:`, error);
 			input.setMemory(persisted);
-			return (persisted as SponsorSourceSnapshot<T>).entries;
+			return { entries: (persisted as SponsorSourceSnapshot<T>).entries, fetchedAtMs: (persisted as SponsorSourceSnapshot<T>).fetchedAtMs, stale: true };
 		}
 		throw error;
 	}
@@ -389,9 +430,9 @@ function githubTargets(): string[] {
 let githubCache: SponsorSourceSnapshot<GithubSponsorActivity> | null = null;
 
 /** Every sponsor activity of the sponsored accounts, newest page first. Needs a token of the sponsored account. */
-async function fetchAllGithubActivities(): Promise<GithubSponsorActivity[]> {
+async function fetchAllGithubActivities(): Promise<SponsorSourceResult<GithubSponsorActivity>> {
 	return cachedSponsorSource({
-		key: "system:sponsor-history:github-activities",
+		key: githubSnapshotKey(),
 		memory: githubCache,
 		valid: isGithubActivity,
 		setMemory: (snapshot) => { githubCache = snapshot; },
@@ -477,41 +518,45 @@ export async function refreshSponsorHistoryCaches(): Promise<{
 	errors: string[];
 }> {
 	const errors: string[] = [];
-	let githubActivities = 0;
-	let patreonMembers = 0;
-	const [github, patreon] = await Promise.all([
-		fetchAllGithubActivitiesLive()
-			.then(async (entries) => {
-				githubCache = { fetchedAtMs: Date.now(), entries };
-				await savePersistedSnapshot("system:sponsor-history:github-activities", entries);
-				return entries.length;
-			})
-			.catch((error) => {
-				errors.push(`GitHub: ${error instanceof Error ? error.message : String(error)}`);
-				return null;
-			}),
-		(isPatreonConfigured()
-			? fetchPatreonMembersLive()
-			: Promise.resolve([]))
-			.then(async (entries) => {
-				patreonCache = { fetchedAtMs: Date.now(), entries };
-				await savePersistedSnapshot("system:sponsor-history:patreon-members", entries);
-				return entries.length;
-			})
-			.catch((error) => {
-				errors.push(`Patreon: ${error instanceof Error ? error.message : String(error)}`);
-				return null;
-			}),
-	]);
-	githubActivities = github ?? 0;
-	patreonMembers = patreon ?? 0;
+	const refreshGithub = async (): Promise<number> => {
+		try {
+			const entries = await fetchAllGithubActivitiesLive();
+			githubCache = { fetchedAtMs: Date.now(), entries };
+			if (!(await savePersistedSnapshot(githubSnapshotKey(), entries))) {
+				throw new Error("shared snapshot storage failed");
+			}
+			return entries.length;
+		} catch (error) {
+			errors.push(`GitHub: ${error instanceof Error ? error.message : String(error)}`);
+			return 0;
+		}
+	};
+	const refreshPatreon = async (): Promise<number> => {
+		if (!isPatreonConfigured()) return 0;
+		try {
+			const entries = await fetchPatreonMembersLive();
+			patreonCache = { fetchedAtMs: Date.now(), entries };
+			if (!(await savePersistedSnapshot(patreonSnapshotKey(), entries))) {
+				throw new Error("shared snapshot storage failed");
+			}
+			return entries.length;
+		} catch (error) {
+			errors.push(`Patreon: ${error instanceof Error ? error.message : String(error)}`);
+			return 0;
+		}
+	};
+	const [githubActivities, patreonMembers] = await Promise.all([refreshGithub(), refreshPatreon()]);
 	return { githubActivities, patreonMembers, errors };
 }
 
 export async function fetchGithubSponsorEvents(githubUsername: string, nowMs = Date.now()): Promise<SponsorEvent[]> {
 	const login = githubUsername.trim().toLowerCase();
-	const activities = (await fetchAllGithubActivities()).filter((activity) => activity.sponsorLogin === login);
-	return githubEventsFromActivities(activities, nowMs);
+	const source = await fetchAllGithubActivities();
+	const activities = source.entries.filter((activity) => activity.sponsorLogin === login);
+	// Monthly renewals are projected from the activity log, so a stale fallback may only
+	// project through the moment that log was read; extending it to today would invent
+	// payments GitHub never confirmed.
+	return githubEventsFromActivities(activities, Math.min(nowMs, source.fetchedAtMs));
 }
 
 type PatreonMember = { discordId: string | null; pledges: PatreonPledgeEvent[] };
@@ -522,9 +567,9 @@ export function isPatreonConfigured(): boolean {
 }
 
 /** Every member of the campaign with their Discord id (from Patreon's Discord connection) and pledge history. */
-async function fetchPatreonMembers(): Promise<PatreonMember[]> {
+async function fetchPatreonMembers(): Promise<SponsorSourceResult<PatreonMember>> {
 	return cachedSponsorSource({
-		key: "system:sponsor-history:patreon-members",
+		key: patreonSnapshotKey(),
 		memory: patreonCache,
 		valid: isPatreonMember,
 		setMemory: (snapshot) => { patreonCache = snapshot; },
@@ -581,7 +626,7 @@ async function fetchPatreonMembersLive(): Promise<PatreonMember[]> {
 
 export async function fetchPatreonEvents(discordId: string): Promise<SponsorEvent[]> {
 	if (!isPatreonConfigured()) return [];
-	const member = (await fetchPatreonMembers()).find((entry) => entry.discordId === discordId.trim());
+	const member = (await fetchPatreonMembers()).entries.find((entry) => entry.discordId === discordId.trim());
 	return member ? patreonEventsFromPledges(member.pledges) : [];
 }
 
