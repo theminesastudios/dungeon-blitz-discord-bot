@@ -471,7 +471,22 @@ export async function getSponsorCredit(
 ): Promise<SponsorCredit | null> {
 	const normalized = discordId.trim();
 	const profile = await getPlayerProfile(`profile:${normalized}`);
-	if (!profile?.discordUserId) return null;
+	if (!profile?.discordUserId) {
+		// `/daily` needs only a game account, not a character or linked-role profile. Its
+		// account credit must remain visible before either of those exists.
+		const dailyCents = await getDailyRoyalSigilTotal(normalized);
+		if (dailyCents <= 0) return null;
+		return {
+			githubUsername: "",
+			isSponsor: false,
+			sponsoredCents: 0,
+			bonusCents: 0,
+			dailyCents,
+			usedCents: 0,
+			balanceCents: dailyCents,
+			purchases: [],
+		};
+	}
 
 	const [ledger, loaded, stored, dailyCents] = await Promise.all([
 		getPackLedger(normalized),
