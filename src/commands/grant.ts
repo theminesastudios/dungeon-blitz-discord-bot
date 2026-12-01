@@ -43,11 +43,14 @@ import { ensureGameItemNames, primeGameItemNames } from "../utils/gameContent.js
 import {
   isAdministrator,
   interactionActorLabel,
+  interactionDiscordId,
 } from "../utils/discordInteractions.js";
+import { grantBonusCredit, getPackLedger, removeBonusCredit } from "../utils/gameWallet.js";
+import { formatCredits } from "../utils/sponsorPacks.js";
 import { publishGameLog, type GameLogField } from "../utils/gameLogChannel.js";
 
 /* ------------------------------------------------------------------
- * `/admin grant` — give or remove one specific thing on a player's save.
+ * `/admin grant` — give or remove one specific thing; Royal Sigils are account credit.
  *
  * The flow is a single ephemeral panel that reveals the next step as choices are made:
  * pick the player, pick the character, pick what it is, pick the exact item, then add or
@@ -302,7 +305,7 @@ async function renderPanel(
   const container = new ContainerBuilder().setAccentColor(ACCENT);
   container.addComponent(text("## Grant an item"));
   container.addComponent(
-    text("-# Give or remove one specific thing on a player's game save."),
+    text("-# Give or remove save items; Royal Sigils change account pack credit."),
   );
   container.addComponent(separator());
 
@@ -489,6 +492,95 @@ function reportGrant(fields: GameLogField[], failed: boolean) {
   }
 }
 
+
+/** Confirmation for an account-level Royal Sigil change; unlike the other rows it is pack credit, not save data. */
+function royalSigilCreditContainer(input: {
+  operation: GrantOperation;
+  amount: number;
+  bonusCents: number;
+  discordId: string;
+  actor: string;
+}): ContainerBuilder {
+  const container = new ContainerBuilder().setAccentColor(
+    input.operation === "add" ? 0x2ecc71 : 0xe74c3c,
+  );
+  container.addComponent(
+    text(`## Royal Sigils ${input.operation === "add" ? "added" : "removed"}`),
+  );
+  container.addComponent(separator());
+  container.addComponent(
+    text(
+      [
+        `**Player** <@${input.discordId}>`,
+        `**Amount** ${formatCredits(input.amount)}`,
+        `**Pack shop bonus balance** ${formatCredits(input.bonusCents)}`,
+        "-# Royal Sigils are account-level pack credit. The character picked earlier in this panel is only part of the shared grant flow; no character save was changed.",
+      ].join("\n"),
+    ),
+  );
+  container.addComponent(separator());
+  container.addComponent(text(`-# by ${input.actor}`));
+  container.addComponent(startOverRow());
+  return container;
+}
+
+async function executeRoyalSigilCreditGrant(
+  input: {
+    targetId: string;
+    operation: GrantOperation;
+    amount: number;
+  },
+  actor: string,
+  actorId: string,
+): Promise<{ container: ContainerBuilder; failed: boolean; logFields: GameLogField[] }> {
+  const note = `Manual /admin grant ${input.operation}`;
+  const baseFields: GameLogField[] = [
+    { name: "Player", value: `<@${input.targetId}>`, inline: true },
+    { name: "Item", value: `${emoji("item_royal_sigil")} Royal Sigils`, inline: true },
+    { name: "Amount", value: input.amount.toLocaleString(), inline: true },
+  ];
+
+  if (input.operation === "add") {
+    const granted = await grantBonusCredit(input.targetId, input.amount, actorId, note);
+    if (!granted) {
+      return {
+        container: errorContainer("That player has no account profile the pack credit can be attached to."),
+        failed: true,
+        logFields: [...baseFields, { name: "Result", value: "no account profile" }, { name: "By", value: actor }],
+      };
+    }
+  } else {
+    const removed = await removeBonusCredit(input.targetId, input.amount, actorId, note);
+    if (removed.status !== "ok") {
+      const message = removed.status === "no-profile"
+        ? "That player has no account profile the pack credit can be removed from."
+        : `Not enough pack credit to remove: the account holds ${formatCredits(removed.bonusCents)} of admin-granted credit.`;
+      return {
+        container: errorContainer(message),
+        failed: true,
+        logFields: [...baseFields, { name: "Result", value: removed.status }, { name: "By", value: actor }],
+      };
+    }
+  }
+
+  const ledger = await getPackLedger(input.targetId);
+  return {
+    container: royalSigilCreditContainer({
+      operation: input.operation,
+      amount: input.amount,
+      bonusCents: ledger.bonusCents,
+      discordId: input.targetId,
+      actor,
+    }),
+    failed: false,
+    logFields: [
+      ...baseFields,
+      { name: "Result", value: `${input.operation === "add" ? "added" : "removed"} account pack credit; bonus balance ${ledger.bonusCents.toLocaleString()}` },
+      { name: "By", value: actor },
+    ],
+  };
+}
+
 /** Applies a grant and returns the panel to show plus a log-ready summary. */
 async function executeGrant(
   input: {
@@ -500,7 +592,11 @@ async function executeGrant(
     amount: number;
   },
   actor: string,
+  actorId: string,
 ): Promise<{ container: ContainerBuilder; failed: boolean; logFields: GameLogField[] }> {
+  if (input.categoryId === "royalSigils") {
+    return executeRoyalSigilCreditGrant(input, actor, actorId);
+  }
   const category = findGrantCategory(input.categoryId);
   // The confirmations name the granted item, so make sure the catalogue is loaded.
   await ensureGameItemNames();
@@ -646,6 +742,7 @@ async function handleOperation(
     const result = await executeGrant(
       { ...state, operation, amount: 1 },
       interactionActorLabel(interaction),
+      interactionDiscordId(interaction),
     );
     reportGrant(result.logFields, result.failed);
     return interaction.update({
@@ -681,6 +778,7 @@ async function handleAmountSubmit(interaction: ModalSubmitInteraction) {
   const result = await executeGrant(
     { ...parsed.state, operation: parsed.operation, amount },
     interactionActorLabel(interaction),
+    interactionDiscordId(interaction),
   );
   reportGrant(result.logFields, result.failed);
   return interaction.reply({

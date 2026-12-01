@@ -844,14 +844,21 @@ export async function grantBonusCredit(
 		grantedAtMs: Date.now(),
 		...(note ? { note } : {}),
 	};
-	const updated = await profiles.findOneAndUpdate(
-		{ $or: [{ _id: normalized }, { userId: normalized }] } as Filter<RawLinkedProfile>,
-		{
-			$inc: { bonusCreditCents: cents },
-			// MongoDB's $push typing is overly strict on Document intersections.
-			$push: { creditGrants: grant },
-		} as never,
-	);
+	const owner = { $or: [{ _id: normalized }, { userId: normalized }] } as Filter<RawLinkedProfile>;
+	const update = {
+		$inc: { bonusCreditCents: cents },
+		// MongoDB's $push typing is overly strict on Document intersections.
+		$push: { creditGrants: grant },
+		$setOnInsert: { _id: normalized, userId: normalized },
+	} as never;
+	let updated;
+	try {
+		updated = await profiles.findOneAndUpdate(owner, update, { upsert: true });
+	} catch (error) {
+		// Two first grants can race the upsert; the retry is then a plain update.
+		if ((error as { code?: number }).code !== 11000) throw error;
+		updated = await profiles.findOneAndUpdate(owner, update);
+	}
 	return updated !== null;
 }
 

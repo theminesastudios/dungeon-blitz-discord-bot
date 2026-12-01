@@ -546,18 +546,16 @@ export async function addCreditsToPlayer(input: {
 }): Promise<
 	| { status: "ok"; cents: number; totalBonusCents: number }
 	| { status: "no-profile" }
-	| { status: "not-linked" }
 > {
 	const cents = Math.round(input.dollars * 100);
 	if (!Number.isFinite(input.dollars) || cents <= 0) {
 		throw new Error("Credit amount must be a positive dollar amount");
 	}
 
-	// The credit ledger lives on the linked profile, so a Discord account with
-	// no profile (or no linked GitHub) has nowhere to store the credit.
+	// Manual credit needs a Discord game account, not a GitHub link: PayPal/Ko-fi
+	// and staff compensation are exactly the cases GitHub cannot see.
 	const profile = await getPlayerProfile(`profile:${input.discordId.trim()}`);
 	if (!profile?.discordUserId) return { status: "no-profile" };
-	if (!profile.githubUsername) return { status: "not-linked" };
 
 	const granted = await grantBonusCredit(
 		profile.discordUserId,

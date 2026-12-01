@@ -7,6 +7,10 @@
 		{
 			"path": "/api/server-maintenance",
 			"schedule": "0 3 * * *"
+		},
+		{
+			"path": "/api/sponsor-sync",
+			"schedule": "*/30 * * * *"
 		}
 	],
 	"rewrites": [
@@ -48,6 +52,10 @@
 			"includeFiles": "{src/utils/**}"
 		},
 		"api/server-maintenance.ts": {
+			"maxDuration": 30,
+			"includeFiles": "{src/utils/**}"
+		},
+		"api/sponsor-sync.ts": {
 			"maxDuration": 30,
 			"includeFiles": "{src/utils/**}"
 		}
