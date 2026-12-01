@@ -603,7 +603,7 @@ async function respondWithPurchase(
 		case "credit-unknown":
 			return editReply({
 				content:
-					"Your donation total could not be verified with GitHub right now. Please try again later.",
+					"Your Royal Sigil balance could not be verified right now. Please try again later.",
 				flags: InteractionFlags.Ephemeral,
 			});
 		case "insufficient":
