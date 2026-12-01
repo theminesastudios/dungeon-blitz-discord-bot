@@ -767,7 +767,13 @@ async function handleAmountSubmit(interaction: ModalSubmitInteraction) {
     });
   }
 
-  const amount = Number(parsed.value.replace(/[^\d]/g, ""));
+  if (!/^\d+$/.test(parsed.value.trim())) {
+    return interaction.reply({
+      components: [errorContainer("Enter a positive whole number.")],
+      flags: CONTAINER_EPHEMERAL_FLAGS,
+    });
+  }
+  const amount = Number(parsed.value.trim());
   if (!Number.isSafeInteger(amount) || amount <= 0) {
     return interaction.reply({
       components: [errorContainer("Enter a positive whole number.")],
