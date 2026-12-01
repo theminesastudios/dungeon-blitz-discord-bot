@@ -811,7 +811,12 @@ async function handleHistory(interaction: MessageComponentInteraction) {
 		return interaction.reply({ content: "Your Discord account could not be verified.", flags: InteractionFlags.Ephemeral });
 	}
 	await interaction.deferReply({ flags: InteractionFlags.Ephemeral });
-	const credit = await getSponsorCredit(discordId).catch(() => null);
+	let credit;
+	try {
+		credit = await getSponsorCredit(discordId);
+	} catch {
+		return interaction.editReply({ content: "Your Royal Sigils could not be checked right now. Please try again later." });
+	}
 	if (!credit) {
 		return interaction.editReply({ content: "Your Discord account is not linked yet, so there are no Royal Sigils to show." });
 	}

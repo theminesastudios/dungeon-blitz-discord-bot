@@ -492,7 +492,7 @@ export async function getSponsorCredit(
 		getPackLedger(normalized),
 		loadSponsorHistory({ discordId: normalized, githubUsername: profile.githubUsername }),
 		getStoredSponsorHistory(normalized).catch(() => null),
-		getDailyRoyalSigilTotal(normalized).catch(() => 0),
+		getDailyRoyalSigilTotal(normalized),
 	]);
 	let history: SponsorHistory | null = loaded.history;
 	if (loaded.errors.length > 0) {
@@ -822,7 +822,12 @@ export async function purchaseSponsorPack(
 		};
 	}
 
-	const credit = await getSponsorCredit(discordId);
+	let credit: SponsorCredit | null;
+	try {
+		credit = await getSponsorCredit(discordId);
+	} catch {
+		return { status: "credit-unknown" };
+	}
 	if (!credit) return { status: "no-profile" };
 	if (!credit.isSponsor && credit.bonusCents <= 0 && credit.dailyCents <= 0) return { status: "not-sponsor" };
 	if (credit.balanceCents === null) return { status: "credit-unknown" };
