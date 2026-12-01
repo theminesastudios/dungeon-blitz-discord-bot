@@ -922,25 +922,31 @@ export async function recordPackPurchase(
 	const normalized = discordId.trim();
 	if (!normalized) return false;
 	const profiles = await getLinkedProfileCollection();
-	const updated = await profiles.findOneAndUpdate(
-		{
-			$and: [
-				{ $or: [{ _id: normalized }, { userId: normalized }] },
-				// A profile without a ledger has spent nothing, which is always affordable here.
-				{ $or: [
-					{ packUsedCents: { $lte: maxUsedCents } },
-					{ packUsedCents: { $exists: false } },
-				] },
-			],
-		} as Filter<RawLinkedProfile>,
-		{
-			$inc: { packUsedCents: purchase.priceCents },
-			// MongoDB's $push typing is overly strict on Document intersections.
-			$push: { packPurchases: purchase },
-			$setOnInsert: { _id: normalized, userId: normalized },
-		} as never,
-		{ upsert: true, returnDocument: "after" },
-	);
+	const filter = {
+		$and: [
+			{ $or: [{ _id: normalized }, { userId: normalized }] },
+			// A profile without a ledger has spent nothing, which is always affordable here.
+			{ $or: [
+				{ packUsedCents: { $lte: maxUsedCents } },
+				{ packUsedCents: { $exists: false } },
+			] },
+		],
+	} as Filter<RawLinkedProfile>;
+	const update = {
+		$inc: { packUsedCents: purchase.priceCents },
+		// MongoDB's $push typing is overly strict on Document intersections.
+		$push: { packPurchases: purchase },
+		$setOnInsert: { _id: normalized, userId: normalized },
+	} as never;
+	let updated;
+	try {
+		updated = await profiles.findOneAndUpdate(filter, update, { upsert: true, returnDocument: "after" });
+	} catch (error) {
+		// A concurrent first purchase can insert the profile after this update finds nothing.
+		// Retry as a normal update so the affordability check decides whether this charge fits.
+		if ((error as { code?: number }).code !== 11000) throw error;
+		updated = await profiles.findOneAndUpdate(filter, update, { returnDocument: "after" });
+	}
 	return updated !== null;
 }
 
