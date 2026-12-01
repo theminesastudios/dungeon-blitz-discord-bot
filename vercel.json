@@ -7,10 +7,6 @@
 		{
 			"path": "/api/server-maintenance",
 			"schedule": "0 3 * * *"
-		},
-		{
-			"path": "/api/sponsor-sync",
-			"schedule": "*/30 * * * *"
 		}
 	],
 	"rewrites": [
@@ -62,5 +58,12 @@
 	},
 	"buildCommand": "npm run build",
 	"outputDirectory": ".",
-	"installCommand": "npm install"
+	"installCommand": "npm install",
+	"schedules": {
+		"sponsor-sync": {
+			"schedule": "*/30 * * * *",
+			"path": "/api/sponsor-sync",
+			"requestMethod": "GET"
+		}
+	}
 }
