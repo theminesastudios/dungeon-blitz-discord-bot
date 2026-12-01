@@ -3,6 +3,7 @@ import type { CommandInteraction } from "@minesa-org/mini-interaction";
 import { interactionDiscordId } from "../utils/discordInteractions.js";
 import { getGameAccountByDiscordId } from "../utils/gameAccount.js";
 import { dailyRewardForStreak, recordDailyClaim } from "../utils/dailyReward.js";
+import { getSponsorCredit } from "../utils/sponsorPacks.js";
 import { COLORS, errorNotice, formatNumber, notice, v2 } from "../ui/containers.js";
 import { emoji } from "../ui/emojis.js";
 import { errorMessage, logError, logInfo } from "../utils/logger.js";
@@ -19,6 +20,11 @@ import { errorMessage, logError, logInfo } from "../utils/logger.js";
 
 const days = (count: number) => `**${count} day${count === 1 ? "" : "s"}**`;
 const when = (ms: number) => `<t:${Math.floor(ms / 1000)}:R>`;
+
+async function royalBalance(discordId: string): Promise<number | null> {
+	const credit = await getSponsorCredit(discordId).catch(() => null);
+	return typeof credit?.balanceCents === "number" ? credit.balanceCents : null;
+}
 
 export async function handleDaily(interaction: CommandInteraction) {
 	const discordId = interactionDiscordId(interaction);
@@ -37,20 +43,24 @@ export async function handleDaily(interaction: CommandInteraction) {
 
 		const claim = await recordDailyClaim(discordId);
 		if (claim.status === "cooldown") {
+			const balance = await royalBalance(discordId);
 			return interaction.editReply(
 				v2(
 					notice(COLORS.muted, "Already claimed", [
 						`Streak: ${days(claim.streak)}. Your next daily opens ${when(claim.nextClaimAtMs)} for **+${formatNumber(dailyRewardForStreak(claim.streak + 1))}** ${emoji("cur_royal_sigil")}.`,
+						...(balance === null ? [] : [`Balance: **${formatNumber(balance)}** ${emoji("cur_royal_sigil")} Royal Sigils.`]),
 					]),
 				),
 			);
 		}
 
+		const balance = await royalBalance(discordId);
 		logInfo("daily", "claimed", { user: discordId, streak: claim.streak, reward: claim.reward });
 		return interaction.editReply(
 			v2(
 				notice(COLORS.success, "Daily reward claimed", [
-					`**+${formatNumber(claim.reward)}** ${emoji("cur_royal_sigil")} Royal Sigils — **${formatNumber(claim.totalSigils)}** earned from dailies.`,
+					`**+${formatNumber(claim.reward)}** ${emoji("cur_royal_sigil")} Royal Sigils${balance === null ? "" : ` — balance **${formatNumber(balance)}**`}.`,
+					`-# ${formatNumber(claim.totalSigils)} earned from dailies in total.`,
 					`Streak: ${days(claim.streak)}. Next daily ${when(claim.claimedAtMs + 24 * 3_600_000)} for **+${formatNumber(dailyRewardForStreak(claim.streak + 1))}**; miss it by a day and the streak starts over.`,
 					"Royal Sigils are account credit spent in `/packs`; Silver Sigils stay in game.",
 				]),
