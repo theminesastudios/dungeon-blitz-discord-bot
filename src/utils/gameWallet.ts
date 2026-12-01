@@ -853,11 +853,11 @@ export async function grantBonusCredit(
 	} as never;
 	let updated;
 	try {
-		updated = await profiles.findOneAndUpdate(owner, update, { upsert: true });
+		updated = await profiles.findOneAndUpdate(owner, update, { upsert: true, returnDocument: "after" });
 	} catch (error) {
 		// Two first grants can race the upsert; the retry is then a plain update.
 		if ((error as { code?: number }).code !== 11000) throw error;
-		updated = await profiles.findOneAndUpdate(owner, update);
+		updated = await profiles.findOneAndUpdate(owner, update, { returnDocument: "after" });
 	}
 	return updated !== null;
 }
