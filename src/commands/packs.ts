@@ -225,7 +225,7 @@ function buildPackContainer(
 	return container;
 }
 
-function buildShopContainer(): ContainerBuilder {
+function buildShopContainer(balanceLine: string): ContainerBuilder {
 	const container = new ContainerBuilder().setAccentColor(COLORS.warning);
 	const line = (pack: SponsorPack) =>
 		`${emoji(pack.emoji)} **${pack.name}** · ${pack.priceCents === 0 ? packTerms(pack).replace(" · once per player", "") : packPriceLabel(pack)}`;
@@ -239,6 +239,7 @@ function buildShopContainer(): ContainerBuilder {
 		text(
 			[
 				"## Pack Shop",
+				balanceLine,
 				"-# Rewards go straight into the character you pick, the moment you buy.",
 				"-# Every $1 paid on GitHub Sponsors or Patreon, monthly or one-time, gives you 100 Royal Sigils to spend here.",
 			].join("\n"),
@@ -761,12 +762,22 @@ async function buildPackView(
 	return buildPackContainer(pack, status, characters, selectedCharacter);
 }
 
-async function handleShop(
-	interaction: CommandInteraction | MessageComponentInteraction,
-) {
+function shopBalanceLine(credit: SponsorCredit | null | undefined): string {
+	if (credit === undefined) return `**Your balance:** unavailable right now`;
+	if (credit === null) return `**Your balance:** link your game account to earn Royal Sigils`;
+	return `**Your balance:** ${credit.balanceCents === null ? "unknown" : formatCredits(credit.balanceCents)}`;
+}
+
+async function handleShop(interaction: CommandInteraction) {
 	primeGameItemNames();
-	return interaction.reply({
-		components: [buildShopContainer()],
+	await interaction.deferReply({ flags: InteractionFlags.Ephemeral });
+	const discordId = interactionDiscordId(interaction);
+	let credit: SponsorCredit | null | undefined = null;
+	if (discordId) {
+		credit = await getSponsorCredit(discordId).catch(() => undefined);
+	}
+	return interaction.editReply({
+		components: [buildShopContainer(shopBalanceLine(credit))],
 		flags: CONTAINER_EPHEMERAL_FLAGS,
 	});
 }
