@@ -69,13 +69,6 @@ export async function handleAddCredits(interaction: CommandInteraction) {
         content: "That player has no linked profile to grant credit to.",
       });
     }
-    if (result.status === "not-linked") {
-      return interaction.editReply({
-        content:
-          "That Discord account has no linked GitHub account, so donation credit cannot be tracked for it.",
-      });
-    }
-
     const dollarLabel = `$${(result.cents / 100).toFixed(2)}`;
     return interaction.editReply({
       embeds: [
