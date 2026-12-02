@@ -16,6 +16,7 @@ export type SponsorEventKind =
 	| "tier-change"
 	| "one-time"
 	| "payment"
+	| "prorated-upgrade"
 	| "refund";
 
 export type SponsorEvent = {
@@ -42,53 +43,86 @@ export type GithubSponsorActivity = {
 	action: string;
 	timestamp: string;
 	sponsorLogin: string;
+	sponsorableLogin?: string;
 	tier: { monthlyPriceInCents: number; isOneTime: boolean; name: string | null } | null;
 };
-
-/** Monthly charges on the start day and every month after it, up to (not including) `endMs`. */
-function monthlyCharges(startMs: number, endMs: number, cents: number, tierName: string | null): SponsorEvent[] {
-	const charges: SponsorEvent[] = [];
-	const start = new Date(startMs);
-	for (let month = 0; month < 1200; month += 1) {
-		const at = Date.UTC(
-			start.getUTCFullYear(),
-			start.getUTCMonth() + month,
-			Math.min(start.getUTCDate(), daysInMonth(start.getUTCFullYear(), start.getUTCMonth() + month)),
-			start.getUTCHours(),
-			start.getUTCMinutes(),
-		);
-		if (at >= endMs) break;
-		charges.push({ atMs: at, source: "github", kind: "payment", cents, tierName });
-	}
-	return charges;
-}
 
 function daysInMonth(year: number, month: number): number {
 	return new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
 }
 
+function monthlyChargeAt(startMs: number, month: number): number {
+	const start = new Date(startMs);
+	return Date.UTC(
+		start.getUTCFullYear(),
+		start.getUTCMonth() + month,
+		Math.min(start.getUTCDate(), daysInMonth(start.getUTCFullYear(), start.getUTCMonth() + month)),
+		start.getUTCHours(),
+		start.getUTCMinutes(),
+		start.getUTCSeconds(),
+		start.getUTCMilliseconds(),
+	);
+}
+
+type RunningGithubSponsorship = {
+	startMs: number;
+	cycleStartMs: number;
+	nextChargeMs: number;
+	nextMonthIndex: number;
+	cents: number;
+	tierName: string | null;
+};
+
 /**
  * Rebuilds a sponsor's payments from their GitHub Sponsors activity. GitHub has no payment
  * ledger, so a monthly sponsorship is charged on its start day and every month after it until
- * it is cancelled; a tier change re-prices the charges from that day on. A one-time sponsorship
- * is one payment.
+ * it is cancelled. An upgrade is effective immediately and is credited as the prorated tier
+ * difference until the next modeled billing date; a downgrade moves no money and only lowers
+ * later renewal projections. A one-time sponsorship is one payment.
  */
 export function githubEventsFromActivities(
 	activities: GithubSponsorActivity[],
 	nowMs: number,
 ): SponsorEvent[] {
+	const recipientKey = (activity: GithubSponsorActivity) => activity.sponsorableLogin?.trim().toLowerCase() || "legacy";
+	if (new Set(activities.map(recipientKey)).size > 1) {
+		const byRecipient = new Map<string, GithubSponsorActivity[]>();
+		for (const activity of activities) {
+			const key = recipientKey(activity);
+			byRecipient.set(key, [...(byRecipient.get(key) ?? []), activity]);
+		}
+		return [...byRecipient.values()]
+			.flatMap((recipientActivities) => githubEventsFromActivities(recipientActivities, nowMs))
+			.sort((a, b) => a.atMs - b.atMs);
+	}
+
 	const sorted = [...activities]
 		.map((activity) => ({ ...activity, atMs: Date.parse(activity.timestamp) }))
 		.filter((activity) => Number.isFinite(activity.atMs))
 		.sort((a, b) => a.atMs - b.atMs);
 
 	const events: SponsorEvent[] = [];
-	let running: { startMs: number; cents: number; tierName: string | null } | null = null;
+	let running: RunningGithubSponsorship | null = null;
 	let everSubscribed = false;
 
-	const close = (endMs: number) => {
+	const flushDueCharges = (endMs: number) => {
 		if (!running) return;
-		events.push(...monthlyCharges(running.startMs, endMs, running.cents, running.tierName));
+		while (running.nextChargeMs < endMs) {
+			events.push({
+				atMs: running.nextChargeMs,
+				source: "github",
+				kind: "payment",
+				cents: running.cents,
+				tierName: running.tierName,
+			});
+			running.cycleStartMs = running.nextChargeMs;
+			running.nextMonthIndex += 1;
+			running.nextChargeMs = monthlyChargeAt(running.startMs, running.nextMonthIndex);
+		}
+	};
+
+	const close = (endMs: number) => {
+		flushDueCharges(endMs);
 		running = null;
 	};
 
@@ -110,8 +144,16 @@ export function githubEventsFromActivities(
 					cents: 0,
 					tierName,
 				});
+				events.push({ atMs: activity.atMs, source: "github", kind: "payment", cents, tierName });
 				everSubscribed = true;
-				running = { startMs: activity.atMs, cents, tierName };
+				running = {
+					startMs: activity.atMs,
+					cycleStartMs: activity.atMs,
+					nextChargeMs: monthlyChargeAt(activity.atMs, 1),
+					nextMonthIndex: 1,
+					cents,
+					tierName,
+				};
 				break;
 			case "CANCELLED_SPONSORSHIP":
 				if (tier?.isOneTime) break;
@@ -120,16 +162,21 @@ export function githubEventsFromActivities(
 				break;
 			case "TIER_CHANGE":
 				if (!running || tier?.isOneTime) break;
+				flushDueCharges(activity.atMs);
+				if (!running) break;
 				events.push({ atMs: activity.atMs, source: "github", kind: "tier-change", cents: 0, tierName });
-				{
-					const previous: { startMs: number; cents: number; tierName: string | null } = running;
-					// The month already paid keeps its price; the next charge uses the new tier.
-					const nextCharge = monthlyCharges(previous.startMs, Number.MAX_SAFE_INTEGER, 0, null)
-						.find((charge) => charge.atMs > activity.atMs)?.atMs;
-					if (nextCharge === undefined) break;
-					close(nextCharge);
-					running = { startMs: nextCharge, cents, tierName };
+				if (cents > running.cents) {
+					const cycleMs = running.nextChargeMs - running.cycleStartMs;
+					const remainingMs = running.nextChargeMs - activity.atMs;
+					const proratedCents = cycleMs > 0 && remainingMs > 0
+						? Math.round(((cents - running.cents) * remainingMs) / cycleMs)
+						: 0;
+					if (proratedCents > 0) {
+						events.push({ atMs: activity.atMs, source: "github", kind: "prorated-upgrade", cents: proratedCents, tierName });
+					}
 				}
+				running.cents = cents;
+				running.tierName = tierName;
 				break;
 			case "REFUND":
 				events.push({ atMs: activity.atMs, source: "github", kind: "refund", cents: -cents, tierName });
@@ -226,7 +273,7 @@ export function buildSponsorHistory(events: SponsorEvent[], nowMs: number): Spon
 	const sorted = [...events].sort((a, b) => a.atMs - b.atMs);
 	const totalCents = Math.max(0, sorted.reduce((sum, event) => sum + event.cents, 0));
 	const active = (["github", "patreon"] as const).some((source) => {
-		const last = sorted.filter((event) => event.source === source && event.kind !== "payment" && event.kind !== "refund" && event.kind !== "one-time").at(-1);
+		const last = sorted.filter((event) => event.source === source && event.kind !== "payment" && event.kind !== "prorated-upgrade" && event.kind !== "refund" && event.kind !== "one-time").at(-1);
 		return last !== undefined && last.kind !== "cancelled";
 	});
 	return { events: sorted, totalCents, active, fetchedAtMs: nowMs };
@@ -260,6 +307,8 @@ function eventLine(event: SponsorEvent): string {
 			return `- ${day}: one-time ${dollars(event.cents)} on ${source} · +${sigils(event.cents)}`;
 		case "payment":
 			return `- ${day}: monthly ${dollars(event.cents)} on ${source} · +${sigils(event.cents)}`;
+		case "prorated-upgrade":
+			return `- ${day}: prorated upgrade ${dollars(event.cents)} on ${source} · +${sigils(event.cents)}`;
 		case "refund":
 			return `- ${day}: refund ${dollars(event.cents)} on ${source} · −${sigils(event.cents)}`;
 	}
@@ -497,6 +546,7 @@ async function fetchAllGithubActivitiesLive(): Promise<GithubSponsorActivity[]> 
 					action: node.action,
 					timestamp: node.timestamp,
 					sponsorLogin: node.sponsor.login.toLowerCase(),
+					sponsorableLogin: login.toLowerCase(),
 					tier: node.sponsorsTier,
 				});
 			}
