@@ -44,12 +44,24 @@ const oneTime = githubEventsFromActivities(
 assert.equal(buildSponsorHistory(oneTime, now).totalCents, 2_500);
 assert.equal(buildSponsorHistory(oneTime, now).active, false);
 
-// A tier change re-prices the charges after the month already paid.
+// An upgrade credits the prorated difference immediately, then re-prices later renewals:
+// $5/month from 1 Feb, upgraded halfway through the 28-day cycle to $25 on 15 Feb.
 const upgraded = githubEventsFromActivities(
-	[activity("NEW_SPONSORSHIP", "2026-04-01T00:00:00Z"), activity("TIER_CHANGE", "2026-04-15T00:00:00Z", monthly(1_000))],
+	[activity("NEW_SPONSORSHIP", "2026-02-01T00:00:00Z", monthly(500)), activity("TIER_CHANGE", "2026-02-15T00:00:00Z", monthly(2_500))],
 	now,
 );
-assert.equal(buildSponsorHistory(upgraded, now).totalCents, 300 + 1_000 + 1_000, "1 Apr at $3, 1 May and 1 Jun at $10");
+const upgradePayment = upgraded.find((event) => event.kind === "prorated-upgrade");
+assert.equal(upgradePayment?.cents, 1_000, "half of the $20 difference for half of the remaining cycle");
+assert.equal(buildSponsorHistory(upgraded, now).totalCents, 500 + 1_000 + 2_500 + 2_500 + 2_500 + 2_500, "1 Feb at $5, prorated upgrade, then Mar-Jun at $25");
+assert.ok(formatSponsorHistory(buildSponsorHistory(upgraded, now)).includes("- 15: prorated upgrade $10 on GitHub · +1,000 Royal Sigils"));
+
+// A downgrade moves no money: it never removes already-paid credit and only lowers later renewals.
+const downgraded = githubEventsFromActivities(
+	[activity("NEW_SPONSORSHIP", "2026-04-01T00:00:00Z", monthly(1_000)), activity("TIER_CHANGE", "2026-04-15T00:00:00Z", monthly(300))],
+	now,
+);
+assert.equal(downgraded.some((event) => event.kind === "prorated-upgrade" || event.cents < 0), false);
+assert.equal(buildSponsorHistory(downgraded, now).totalCents, 1_000 + 300 + 300, "1 Apr at $10, then May and Jun at $3");
 
 // Patreon: paid charges count, failed ones do not; a delete is a cancellation.
 const patreon = patreonEventsFromPledges([
