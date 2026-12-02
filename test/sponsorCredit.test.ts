@@ -10,10 +10,11 @@ import {
 } from "../src/utils/sponsorHistory.js";
 
 const monthly = (cents: number, name = "Tier") => ({ monthlyPriceInCents: cents, isOneTime: false, name });
-const activity = (action: string, timestamp: string, tier = monthly(300)): GithubSponsorActivity => ({
+const activity = (action: string, timestamp: string, tier = monthly(300), sponsorableLogin?: string): GithubSponsorActivity => ({
 	action,
 	timestamp,
 	sponsorLogin: "player",
+	...(sponsorableLogin ? { sponsorableLogin } : {}),
 	tier,
 });
 
@@ -62,6 +63,19 @@ const downgraded = githubEventsFromActivities(
 );
 assert.equal(downgraded.some((event) => event.kind === "prorated-upgrade" || event.cents < 0), false);
 assert.equal(buildSponsorHistory(downgraded, now).totalCents, 1_000 + 300 + 300, "1 Apr at $10, then May and Jun at $3");
+
+// Sponsorships to different configured recipients are independent billing cycles.
+const multiRecipientNow = Date.parse("2026-02-02T00:00:00Z");
+const multiRecipient = githubEventsFromActivities(
+	[
+		activity("NEW_SPONSORSHIP", "2026-01-01T00:00:00Z", monthly(500), "target-a"),
+		activity("NEW_SPONSORSHIP", "2026-01-10T00:00:00Z", monthly(1_000), "target-b"),
+		activity("TIER_CHANGE", "2026-01-15T00:00:00Z", monthly(2_500), "target-a"),
+	],
+	multiRecipientNow,
+);
+assert.equal(multiRecipient.find((event) => event.kind === "prorated-upgrade")?.cents, 1_097);
+assert.equal(buildSponsorHistory(multiRecipient, multiRecipientNow).totalCents, 500 + 1_097 + 2_500 + 1_000);
 
 // Patreon: paid charges count, failed ones do not; a delete is a cancellation.
 const patreon = patreonEventsFromPledges([

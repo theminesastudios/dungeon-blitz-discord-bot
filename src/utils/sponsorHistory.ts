@@ -43,6 +43,7 @@ export type GithubSponsorActivity = {
 	action: string;
 	timestamp: string;
 	sponsorLogin: string;
+	sponsorableLogin?: string;
 	tier: { monthlyPriceInCents: number; isOneTime: boolean; name: string | null } | null;
 };
 
@@ -83,6 +84,18 @@ export function githubEventsFromActivities(
 	activities: GithubSponsorActivity[],
 	nowMs: number,
 ): SponsorEvent[] {
+	const recipientKey = (activity: GithubSponsorActivity) => activity.sponsorableLogin?.trim().toLowerCase() || "legacy";
+	if (new Set(activities.map(recipientKey)).size > 1) {
+		const byRecipient = new Map<string, GithubSponsorActivity[]>();
+		for (const activity of activities) {
+			const key = recipientKey(activity);
+			byRecipient.set(key, [...(byRecipient.get(key) ?? []), activity]);
+		}
+		return [...byRecipient.values()]
+			.flatMap((recipientActivities) => githubEventsFromActivities(recipientActivities, nowMs))
+			.sort((a, b) => a.atMs - b.atMs);
+	}
+
 	const sorted = [...activities]
 		.map((activity) => ({ ...activity, atMs: Date.parse(activity.timestamp) }))
 		.filter((activity) => Number.isFinite(activity.atMs))
@@ -533,6 +546,7 @@ async function fetchAllGithubActivitiesLive(): Promise<GithubSponsorActivity[]> 
 					action: node.action,
 					timestamp: node.timestamp,
 					sponsorLogin: node.sponsor.login.toLowerCase(),
+					sponsorableLogin: login.toLowerCase(),
 					tier: node.sponsorsTier,
 				});
 			}
