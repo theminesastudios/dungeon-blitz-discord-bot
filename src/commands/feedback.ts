@@ -4,6 +4,7 @@ import {
 	InteractionFlags,
 	LabelBuilder,
 	ModalBuilder,
+	RadioBuilder,
 	TextInputBuilder,
 	TextInputStyle,
 } from "@minesa-org/mini-interaction";
@@ -11,12 +12,13 @@ import type { CommandInteraction, ModalSubmitInteraction } from "@minesa-org/min
 import type { APIAttachment } from "discord-api-types/v10";
 import {
 	buildIssueBody,
-	createBugReportIssue,
+	createFeedbackIssue,
 	getInstallationToken,
 	getIssueRepo,
 	getReportCooldownRemainingMs,
 	normalizeIssueTitle,
-	recordBugReport,
+	recordFeedback,
+	type FeedbackType,
 	type IssueFailureReason,
 	type ReportAttachment,
 } from "../utils/githubIssues.js";
@@ -24,17 +26,18 @@ import { archiveAttachments, MAX_ATTACHMENT_BYTES } from "../utils/bugAttachment
 import { interactionDiscordId, interactionUsername } from "../utils/discordInteractions.js";
 import { errorMessage, logError, logWarn } from "../utils/logger.js";
 
-const REPORT_BUG_MODAL_ID = "bug:report-modal";
-const TITLE_INPUT_ID = "bug:title";
-const DESCRIPTION_INPUT_ID = "bug:description";
-const STEPS_INPUT_ID = "bug:steps";
-const UPLOAD_INPUT_ID = "bug:screenshots";
+const FEEDBACK_MODAL_ID = "feedback:modal";
+const TYPE_INPUT_ID = "feedback:type";
+const TITLE_INPUT_ID = "feedback:title";
+const DESCRIPTION_INPUT_ID = "feedback:description";
+const STEPS_INPUT_ID = "feedback:steps";
+const UPLOAD_INPUT_ID = "feedback:screenshots";
 
 const MIN_TITLE_LENGTH = 4;
 const MAX_DESCRIPTION_LENGTH = 2000;
 const MIN_DESCRIPTION_LENGTH = 10;
 
-/** Discord's own cap for a file upload component is 10; three is enough for a bug. */
+/** Discord's own cap for a file upload component is 10; three is enough for one report. */
 const MAX_ATTACHMENTS = 3;
 
 const EPHEMERAL = InteractionFlags.Ephemeral;
@@ -62,17 +65,26 @@ export function formatCooldownRemaining(ms: number): string {
  * Validates the modal fields. Returns the field error for the player, or `null` when
  * the report is good to file.
  */
-export function validateReportInput(input: {
+export function normalizeFeedbackType(value: string | undefined): FeedbackType | null {
+	const normalized = value?.trim().toLowerCase();
+	return normalized === "bug" || normalized === "feature" ? normalized : null;
+}
+
+export function validateFeedbackInput(input: {
+	type: FeedbackType | null;
 	title: string;
 	description: string;
 }): string | null {
+	if (!input.type) {
+		return "Choose whether this is a bug report or a feature request.";
+	}
 	const title = input.title.trim();
 	if (title.length < MIN_TITLE_LENGTH) {
-		return `Give the bug a title of at least ${MIN_TITLE_LENGTH} characters.`;
+		return `Give it a title of at least ${MIN_TITLE_LENGTH} characters.`;
 	}
 	const description = input.description.trim();
 	if (description.length < MIN_DESCRIPTION_LENGTH) {
-		return `Please describe the bug in at least ${MIN_DESCRIPTION_LENGTH} characters.`;
+		return `Please describe it in at least ${MIN_DESCRIPTION_LENGTH} characters.`;
 	}
 	return null;
 }
@@ -84,15 +96,15 @@ export function validateReportInput(input: {
 export function describeFailure(reason: IssueFailureReason): string {
 	switch (reason) {
 		case "not-configured":
-			return "Bug reporting is not set up on the bot right now. Please tell an admin.";
+			return "Feedback is not set up on the bot right now. Please tell an admin.";
 		case "unauthorized":
 		case "forbidden":
 		case "not-found":
-			return "The bot could not reach the bug tracker. Please tell an admin.";
+			return "The bot could not reach the feedback tracker. Please tell an admin.";
 		case "rate-limited":
-			return "The bug tracker is busy right now. Please try again in a few minutes.";
+			return "The feedback tracker is busy right now. Please try again in a few minutes.";
 		default:
-			return "Something went wrong reaching the bug tracker. Please try again shortly.";
+			return "Something went wrong reaching the feedback tracker. Please try again shortly.";
 	}
 }
 
@@ -102,11 +114,11 @@ export function describeFailure(reason: IssueFailureReason): string {
  * `FileUpload` is component type 19, which is new enough that a Discord client
  * that does not understand it rejects the whole modal — taking the working
  * text-only flow down with it. So the component is behind a flag that defaults
- * on: if the modal ever fails to open, set `BUG_REPORT_ALLOW_UPLOADS=false` and
- * redeploy, and reporting works again without a code change.
+ * on: if the modal ever fails to open, set `FEEDBACK_ALLOW_UPLOADS=false` and
+ * redeploy, and feedback works again without a code change.
  */
 export function uploadsAllowed(): boolean {
-	const raw = process.env.BUG_REPORT_ALLOW_UPLOADS?.trim().toLowerCase();
+	const raw = (process.env.FEEDBACK_ALLOW_UPLOADS ?? process.env.BUG_REPORT_ALLOW_UPLOADS)?.trim().toLowerCase();
 	if (!raw) return true;
 	return raw !== "false" && raw !== "0" && raw !== "no" && raw !== "off";
 }
@@ -156,11 +168,32 @@ export function resolveUploadedAttachments(input: {
  * Modal
  * ------------------------------------------------------------------ */
 
-function reportModal() {
+export function buildFeedbackModal() {
 	const labels = [
 		new LabelBuilder()
-			.setLabel("What went wrong?")
-			.setDescription("A short summary.")
+			.setLabel("What are you sending?")
+			.setDescription("Choose whether this is a bug report or a feature request.")
+			.setComponent(
+				new RadioBuilder()
+					.setCustomId(TYPE_INPUT_ID)
+					.setRequired(true)
+					.addOptions(
+						{
+							label: "Bug",
+							value: "bug",
+							description: "Something is broken or behaving incorrectly.",
+							default: true,
+						},
+						{
+							label: "Feature",
+							value: "feature",
+							description: "Suggest something new or an improvement.",
+						},
+					),
+			),
+		new LabelBuilder()
+			.setLabel("Summary")
+			.setDescription("A short title for the report or request.")
 			.setComponent(
 				new TextInputBuilder()
 					.setCustomId(TITLE_INPUT_ID)
@@ -171,7 +204,7 @@ function reportModal() {
 			),
 		new LabelBuilder()
 			.setLabel("Details")
-			.setDescription("What did you expect, and what happened instead?")
+			.setDescription("What happened, or what would you like added or changed?")
 			.setComponent(
 				new TextInputBuilder()
 					.setCustomId(DESCRIPTION_INPUT_ID)
@@ -181,8 +214,8 @@ function reportModal() {
 					.setRequired(true),
 			),
 		new LabelBuilder()
-			.setLabel("Steps to reproduce (optional)")
-			.setDescription("What did you do just before it went wrong?")
+			.setLabel("Steps or use case (optional)")
+			.setDescription("For a bug, what triggers it? For a feature, how would it be used?")
 			.setComponent(
 				new TextInputBuilder()
 					.setCustomId(STEPS_INPUT_ID)
@@ -197,7 +230,7 @@ function reportModal() {
 			new LabelBuilder()
 				.setLabel("Screenshot or video (optional)")
 				.setDescription(
-					`Up to ${MAX_ATTACHMENTS} files, ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB each. Attached to the report.`,
+					`Up to ${MAX_ATTACHMENTS} files, ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB each. Attached to the feedback.`,
 				)
 				.setComponent(
 					new FileUploadBuilder()
@@ -210,8 +243,8 @@ function reportModal() {
 	}
 
 	return new ModalBuilder()
-		.setCustomId(REPORT_BUG_MODAL_ID)
-		.setTitle("Report a bug")
+		.setCustomId(FEEDBACK_MODAL_ID)
+		.setTitle("Send feedback")
 		.addComponents(...labels);
 }
 
@@ -219,7 +252,7 @@ function reportModal() {
  * Command + modal handlers
  * ------------------------------------------------------------------ */
 
-async function handleReportBug(interaction: CommandInteraction) {
+async function handleFeedback(interaction: CommandInteraction) {
 	const discordId = interactionDiscordId(interaction);
 
 	// Checked up front so someone on cooldown is told before filling in the form. The
@@ -227,20 +260,28 @@ async function handleReportBug(interaction: CommandInteraction) {
 	const remaining = await getReportCooldownRemainingMs(discordId);
 	if (remaining > 0) {
 		return interaction.reply({
-			content: `You can report another bug in ${formatCooldownRemaining(remaining)}. If the one you already filed is still broken, reply to the confirmation you got instead.`,
+			content: `You can send more feedback in ${formatCooldownRemaining(remaining)}. If you need to add something, reply to the confirmation you already got instead.`,
 			flags: EPHEMERAL,
 		});
 	}
 
-	return interaction.showModal(reportModal());
+	return interaction.showModal(buildFeedbackModal());
 }
 
-async function handleReportBugSubmit(interaction: ModalSubmitInteraction) {
+async function handleFeedbackSubmit(interaction: ModalSubmitInteraction) {
+	const feedbackType = normalizeFeedbackType(interaction.getRadioGroupValue(TYPE_INPUT_ID));
 	const title = interaction.getTextFieldValue(TITLE_INPUT_ID) ?? "";
 	const description = interaction.getTextFieldValue(DESCRIPTION_INPUT_ID) ?? "";
 	const steps = interaction.getTextFieldValue(STEPS_INPUT_ID) ?? "";
 
-	const problem = validateReportInput({ title, description });
+	if (!feedbackType) {
+		return interaction.reply({
+			content: "Choose whether this is a bug report or a feature request.",
+			flags: EPHEMERAL,
+		});
+	}
+
+	const problem = validateFeedbackInput({ type: feedbackType, title, description });
 	if (problem) {
 		return interaction.reply({ content: problem, flags: EPHEMERAL });
 	}
@@ -257,7 +298,7 @@ async function handleReportBugSubmit(interaction: ModalSubmitInteraction) {
 	const remaining = await getReportCooldownRemainingMs(discordId);
 	if (remaining > 0) {
 		return interaction.reply({
-			content: `You can report another bug in ${formatCooldownRemaining(remaining)}.`,
+			content: `You can send more feedback in ${formatCooldownRemaining(remaining)}.`,
 			flags: EPHEMERAL,
 		});
 	}
@@ -276,7 +317,7 @@ async function handleReportBugSubmit(interaction: ModalSubmitInteraction) {
 	try {
 		// Discord's copy of a modal upload expires within a day, so it is copied into
 		// the tracker before the issue is written. Without a token there is nothing
-		// to archive with, and createBugReportIssue reports that failure below.
+		// to archive with, and createFeedbackIssue reports that failure below.
 		let attachments = uploads;
 		let tooLarge: string[] = [];
 		if (uploads.length > 0) {
@@ -296,9 +337,11 @@ async function handleReportBugSubmit(interaction: ModalSubmitInteraction) {
 		}
 
 		const issueTitle = normalizeIssueTitle(title);
-		const result = await createBugReportIssue({
+		const result = await createFeedbackIssue({
+			type: feedbackType,
 			title: issueTitle,
 			body: buildIssueBody({
+				type: feedbackType,
 				reporterId: discordId,
 				reporterUsername: username || null,
 				description: description.trim(),
@@ -311,12 +354,12 @@ async function handleReportBugSubmit(interaction: ModalSubmitInteraction) {
 			// not-configured and a permission failure are operator problems, not player
 			// problems, so they get a log line and nothing is echoed back to Discord.
 			if (result.reason === "not-configured" || result.reason === "forbidden" || result.reason === "not-found") {
-				logError("report-bug", "Could not file report", {
+				logError("feedback", "Could not file feedback", {
 					reason: result.reason,
 					detail: result.detail,
 				});
 			} else {
-				logWarn("report-bug", "Report could not be filed", {
+				logWarn("feedback", "Feedback could not be filed", {
 					reason: result.reason,
 					detail: result.detail,
 				});
@@ -324,7 +367,8 @@ async function handleReportBugSubmit(interaction: ModalSubmitInteraction) {
 			return interaction.editReply({ content: describeFailure(result.reason) });
 		}
 
-		await recordBugReport(discordId, {
+		await recordFeedback(discordId, {
+			type: feedbackType,
 			number: result.number,
 			url: result.url,
 			title: issueTitle,
@@ -340,23 +384,23 @@ async function handleReportBugSubmit(interaction: ModalSubmitInteraction) {
 			content: `Thanks — logged as **#${result.number}**. The team will take a look. Quote that number if you follow up.${sizeNote}`,
 		});
 	} catch (error) {
-		logError("report-bug", "Unexpected failure while filing a report", {
+		logError("feedback", "Unexpected failure while filing feedback", {
 			error: errorMessage(error),
 		});
 		return interaction.editReply({ content: describeFailure("unavailable") });
 	}
 }
 
-export const reportBugCommand = {
+export const feedbackCommand = {
 	// Registered on the community guild only (scripts/register.ts), so it is not
 	// offered in DMs. The cooldown is keyed by Discord ID, not by channel.
 	data: new CommandBuilder()
-		.setName("report-bug")
-		.setDescription("Report a bug to the team"),
-	handler: (interaction: CommandInteraction) => handleReportBug(interaction),
+		.setName("feedback")
+		.setDescription("Report a bug or request a feature"),
+	handler: (interaction: CommandInteraction) => handleFeedback(interaction),
 };
 
-export const reportBugModal = {
-	customId: REPORT_BUG_MODAL_ID,
-	handler: (interaction: ModalSubmitInteraction) => handleReportBugSubmit(interaction),
+export const feedbackModal = {
+	customId: FEEDBACK_MODAL_ID,
+	handler: (interaction: ModalSubmitInteraction) => handleFeedbackSubmit(interaction),
 };

@@ -22,7 +22,7 @@ import type { ReportAttachment } from "./githubIssues.js";
  * other the way two Contents API PUTs to the same branch would.
  */
 
-const GITHUB_API_VERSION = "2022-11-28";
+const GITHUB_API_VERSION = "2026-03-10";
 const GITHUB_API_URL = "https://api.github.com";
 
 /** Per-file cap. Keeps a report inside the function's time and memory budget. */
@@ -36,7 +36,11 @@ const BLOB_UPLOAD_TIMEOUT_MS = 25_000;
 const GIT_REQUEST_TIMEOUT_MS = 8_000;
 
 export function getAttachmentBranch(): string {
-	return process.env.BUG_REPORT_ATTACHMENT_BRANCH?.trim() || DEFAULT_BRANCH;
+	return (
+		process.env.FEEDBACK_ATTACHMENT_BRANCH?.trim() ||
+		process.env.BUG_REPORT_ATTACHMENT_BRANCH?.trim() ||
+		DEFAULT_BRANCH
+	);
 }
 
 /**

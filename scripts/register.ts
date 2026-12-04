@@ -10,7 +10,7 @@ dotenv.config({ path: [".env.production.local", ".env"] });
  * - The public commands (`/account`, `/player`, `/daily`, `/lobby`) are
  *   registered **globally**, so every guild the bot is added to offers them.
  *   Global commands take up to an hour to appear.
- * - `/packs`, `/authorize` and `/report-bug` are registered on the one
+ * - `/packs`, `/authorize` and `/feedback` are registered on the one
  *   community guild (DISCORD_GUILD_ID), next to the staff commands.
  *   The Activity's Entry Point command is global by nature and is kept.
  * - The staff commands stay on the one community guild (DISCORD_GUILD_ID):

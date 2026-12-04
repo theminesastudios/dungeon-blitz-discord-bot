@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createVerify, createPublicKey, generateKeyPairSync } from "node:crypto";
 import {
 	buildIssueBody,
-	createBugReportIssue,
+	createFeedbackIssue,
 	getAppConfig,
 	getIssueRepo,
 	getReportCooldownMs,
@@ -12,13 +12,15 @@ import {
 	type IssueFailureReason,
 } from "../src/utils/githubIssues.js";
 import {
+	buildFeedbackModal,
 	describeFailure,
 	formatCooldownRemaining,
 	resolveUploadedAttachments,
 	uploadsAllowed,
-	validateReportInput,
-} from "../src/commands/report-bug.js";
-import type { APIAttachment } from "discord-api-types/v10";
+	normalizeFeedbackType,
+	validateFeedbackInput,
+} from "../src/commands/feedback.js";
+import { ComponentType, type APIAttachment } from "discord-api-types/v10";
 import { interactionUsername } from "../src/utils/discordInteractions.js";
 
 /* ------------------------------------------------------------------
@@ -42,6 +44,7 @@ assert.equal(capped.length, 120, `title must stay short, got ${capped.length}`);
  * ------------------------------------------------------------------ */
 
 const body = buildIssueBody({
+	type: "bug",
 	reporterId: "1234567890",
 	reporterUsername: "hansklein",
 	description: "The quest log does not load.",
@@ -56,6 +59,17 @@ assert.ok(body.includes("1234567890"), "reporter id is recorded");
 // Username then id in parentheses, which is how staff read a Discord identity.
 assert.ok(body.includes("Reported by hansklein (1234567890)"), "reporter is name (id)");
 assert.ok(body.includes("The quest log does not load."), "description is carried through");
+assert.ok(body.includes("Type: Bug"), "the feedback kind is visible in the body");
+
+const featureBody = buildIssueBody({
+	type: "feature",
+	reporterId: "1",
+	reporterUsername: null,
+	description: "Add a dungeon queue.",
+	steps: "",
+});
+assert.ok(featureBody.includes("Type: Feature"), "a feature request is marked as Feature");
+assert.ok(featureBody.includes("## Use case"), "a feature request uses the use-case section");
 
 // The guild and the timestamp were dropped: one issue lands in one tracker, and GitHub
 // stamps its own open time.
@@ -75,6 +89,7 @@ assert.ok(
 
 // A non-image (a log, a save) stays a plain link rather than a broken image.
 const withFile = buildIssueBody({
+	type: "bug",
 	reporterId: "1",
 	reporterUsername: null,
 	description: "d",
@@ -89,6 +104,7 @@ assert.ok(!withFile.includes("![crash.log]"), "a non-image is not an image embed
 // Anything not HTTPS is dropped: a crafted value must not smuggle a javascript: or
 // data: link into a ticket staff read.
 const hostile = buildIssueBody({
+	type: "bug",
 	reporterId: "1",
 	reporterUsername: null,
 	description: "d",
@@ -105,6 +121,7 @@ assert.ok(hostile.includes("https://cdn.discordapp.com/ok.png"), "a valid attach
 
 // A report with no steps still reads as a complete ticket.
 const noSteps = buildIssueBody({
+	type: "bug",
 	reporterId: "1234567890",
 	reporterUsername: null,
 	description: "Something broke.",
@@ -118,6 +135,7 @@ assert.ok(!noSteps.includes("## Attachments"), "no attachments section when none
 // Fencing actually neutralises a mention: the ping is inside a code fence, so GitHub
 // will not render it as a mention.
 const injection = buildIssueBody({
+	type: "bug",
 	reporterId: "1",
 	reporterUsername: null,
 	description: "@everyone please read this",
@@ -158,23 +176,34 @@ assert.equal(
  * uploadsAllowed
  * ------------------------------------------------------------------ */
 
-const previousUploads = process.env.BUG_REPORT_ALLOW_UPLOADS;
+const previousUploads = process.env.FEEDBACK_ALLOW_UPLOADS;
+const previousLegacyUploads = process.env.BUG_REPORT_ALLOW_UPLOADS;
+delete process.env.FEEDBACK_ALLOW_UPLOADS;
 delete process.env.BUG_REPORT_ALLOW_UPLOADS;
 assert.equal(uploadsAllowed(), true, "uploads are on by default");
 for (const off of ["false", "FALSE", "0", "no", "off", " false "]) {
-	process.env.BUG_REPORT_ALLOW_UPLOADS = off;
+	process.env.FEEDBACK_ALLOW_UPLOADS = off;
 	assert.equal(uploadsAllowed(), false, `${off} must turn uploads off`);
 }
 for (const on of ["true", "1", "yes", "on"]) {
-	process.env.BUG_REPORT_ALLOW_UPLOADS = on;
+	process.env.FEEDBACK_ALLOW_UPLOADS = on;
 	assert.equal(uploadsAllowed(), true, `${on} must keep uploads on`);
 }
+// The legacy name still works while deployments move to FEEDBACK_ALLOW_UPLOADS.
+delete process.env.FEEDBACK_ALLOW_UPLOADS;
+process.env.BUG_REPORT_ALLOW_UPLOADS = "false";
+assert.equal(uploadsAllowed(), false, "the legacy flag still turns uploads off");
+process.env.FEEDBACK_ALLOW_UPLOADS = "true";
+assert.equal(uploadsAllowed(), true, "the new flag wins over the legacy one");
 // The flag is a kill switch, not a filter: a value it does not recognise leaves the
 // default in place rather than silently dropping the component.
-process.env.BUG_REPORT_ALLOW_UPLOADS = "maybe";
+delete process.env.BUG_REPORT_ALLOW_UPLOADS;
+process.env.FEEDBACK_ALLOW_UPLOADS = "maybe";
 assert.equal(uploadsAllowed(), true, "an unrecognised value keeps the default");
-if (previousUploads === undefined) delete process.env.BUG_REPORT_ALLOW_UPLOADS;
-else process.env.BUG_REPORT_ALLOW_UPLOADS = previousUploads;
+if (previousUploads === undefined) delete process.env.FEEDBACK_ALLOW_UPLOADS;
+else process.env.FEEDBACK_ALLOW_UPLOADS = previousUploads;
+if (previousLegacyUploads === undefined) delete process.env.BUG_REPORT_ALLOW_UPLOADS;
+else process.env.BUG_REPORT_ALLOW_UPLOADS = previousLegacyUploads;
 
 /* ------------------------------------------------------------------
  * resolveUploadedAttachments
@@ -270,6 +299,7 @@ assert.deepEqual(
 // A paren in the destination cannot close the Markdown link early, because the
 // renderer wraps the destination in angle brackets.
 const nastyBody = buildIssueBody({
+	type: "bug",
 	reporterId: "1",
 	reporterUsername: null,
 	description: "d",
@@ -289,6 +319,7 @@ assert.ok(
 
 // A filename with brackets cannot open a link inside the caption.
 const bracketBody = buildIssueBody({
+	type: "bug",
 	reporterId: "1",
 	reporterUsername: null,
 	description: "d",
@@ -305,15 +336,39 @@ const unnamed = resolveUploadedAttachments({
 assert.equal(unnamed[0].filename, `attachment-${A_ID}`);
 
 /* ------------------------------------------------------------------
- * validateReportInput
+ * feedback modal
  * ------------------------------------------------------------------ */
 
-assert.equal(validateReportInput({ title: "Real title", description: "Long enough detail." }), null);
-assert.match(validateReportInput({ title: "ab", description: "Long enough detail." }) ?? "", /title/i);
-assert.match(validateReportInput({ title: "Real title", description: "short" }) ?? "", /describe/i);
+const modal = buildFeedbackModal().toJSON() as any;
+assert.equal(modal.custom_id, "feedback:modal");
+assert.equal(modal.title, "Send feedback");
+assert.equal(modal.components.length, 5, "type, three text fields and uploads exactly fill Discord's modal cap");
+const typeLabel = modal.components[0];
+assert.equal(typeLabel.component.type, ComponentType.RadioGroup, "the feedback kind is a radio group");
+assert.equal(typeLabel.component.required, true);
+assert.deepEqual(
+	typeLabel.component.options.map((option: any) => [option.label, option.value]),
+	[["Bug", "bug"], ["Feature", "feature"]],
+);
+assert.equal(typeLabel.component.options[0].default, true, "bug remains the default feedback kind");
+
+/* ------------------------------------------------------------------
+ * validateFeedbackInput
+ * ------------------------------------------------------------------ */
+
+assert.equal(normalizeFeedbackType("bug"), "bug");
+assert.equal(normalizeFeedbackType(" Feature "), "feature");
+assert.equal(normalizeFeedbackType("task"), null);
+assert.equal(normalizeFeedbackType(undefined), null);
+
+assert.equal(validateFeedbackInput({ type: "bug", title: "Real title", description: "Long enough detail." }), null);
+assert.equal(validateFeedbackInput({ type: "feature", title: "Real title", description: "Long enough detail." }), null);
+assert.match(validateFeedbackInput({ type: null, title: "Real title", description: "Long enough detail." }) ?? "", /choose/i);
+assert.match(validateFeedbackInput({ type: "bug", title: "ab", description: "Long enough detail." }) ?? "", /title/i);
+assert.match(validateFeedbackInput({ type: "bug", title: "Real title", description: "short" }) ?? "", /describe/i);
 // Whitespace does not count toward the minimums.
-assert.match(validateReportInput({ title: "    ", description: "Long enough detail." }) ?? "", /title/i);
-assert.match(validateReportInput({ title: "Real title", description: "          " }) ?? "", /describe/i);
+assert.match(validateFeedbackInput({ type: "bug", title: "    ", description: "Long enough detail." }) ?? "", /title/i);
+assert.match(validateFeedbackInput({ type: "bug", title: "Real title", description: "          " }) ?? "", /describe/i);
 
 /* ------------------------------------------------------------------
  * formatCooldownRemaining
@@ -370,12 +425,20 @@ assert.equal(repo.repo, "private-dungeon-blitz-r");
 assert.equal(getReportCooldownMs(), 10 * 60 * 1000, "one report per 10 minutes by default");
 
 // A malformed cooldown must not silently disable the only guard on the tracker.
-process.env.BUG_REPORT_COOLDOWN_MS = "not-a-number";
+delete process.env.FEEDBACK_COOLDOWN_MS;
+delete process.env.BUG_REPORT_COOLDOWN_MS;
+process.env.FEEDBACK_COOLDOWN_MS = "not-a-number";
 assert.equal(getReportCooldownMs(), 10 * 60 * 1000, "garbage falls back to the default");
-process.env.BUG_REPORT_COOLDOWN_MS = "-5";
+process.env.FEEDBACK_COOLDOWN_MS = "-5";
 assert.equal(getReportCooldownMs(), 10 * 60 * 1000, "a negative cooldown falls back");
-process.env.BUG_REPORT_COOLDOWN_MS = "0";
+process.env.FEEDBACK_COOLDOWN_MS = "0";
 assert.equal(getReportCooldownMs(), 0, "zero is honoured, so the guard can be lifted deliberately");
+delete process.env.FEEDBACK_COOLDOWN_MS;
+process.env.BUG_REPORT_COOLDOWN_MS = "60000";
+assert.equal(getReportCooldownMs(), 60_000, "the legacy cooldown name still works");
+process.env.FEEDBACK_COOLDOWN_MS = "120000";
+assert.equal(getReportCooldownMs(), 120_000, "the new cooldown name wins");
+delete process.env.FEEDBACK_COOLDOWN_MS;
 delete process.env.BUG_REPORT_COOLDOWN_MS;
 
 /* ------------------------------------------------------------------
@@ -426,7 +489,7 @@ assert.equal(getAppConfig().privateKey, null, "private key is unset");
 
 {
 	const calls = stubGitHub(() => new Response("{}"));
-	const result = await createBugReportIssue({ title: "[Discord] t", body: "b" });
+	const result = await createFeedbackIssue({ type: "bug", title: "[Discord] t", body: "b" });
 	assert.equal(result.ok, false, "an unconfigured app cannot file a report");
 	assert.equal(result.ok === false && result.reason, "not-configured");
 	assert.equal(calls.length, 0, "no request is attempted without credentials");
@@ -440,7 +503,7 @@ assert.equal(getAppConfig().privateKey, null, "private key is unset");
 	process.env.GITHUB_APP_PRIVATE_KEY = "not-a-key";
 	__resetInstallationTokenCache();
 	stubGitHub(() => new Response("{}"));
-	const result = await createBugReportIssue({ title: "[Discord] t", body: "b" });
+	const result = await createFeedbackIssue({ type: "bug", title: "[Discord] t", body: "b" });
 	assert.equal(result.ok, false, "a malformed key cannot file a report");
 	assert.equal(result.ok === false && result.reason, "not-configured");
 	globalThis.fetch = realFetch;
@@ -481,7 +544,7 @@ assert.equal(getAppConfig().privateKey, null, "private key is unset");
 		});
 	});
 
-	const first = await createBugReportIssue({ title: "[Discord] t", body: "b" });
+	const first = await createFeedbackIssue({ type: "bug", title: "[Discord] t", body: "b" });
 	assert.equal(first.ok, true, "a configured app files the report");
 	assert.equal(first.ok === true && first.number, 5);
 
@@ -516,14 +579,62 @@ assert.equal(getAppConfig().privateKey, null, "private key is unset");
 		"Bearer ghs_installation_token",
 		"the private key never leaves the process",
 	);
+	const issuePayload = JSON.parse(String(issueCall!.init?.body)) as { type?: string; labels?: string[] };
+	assert.equal(issuePayload.type, "Bug", "a bug report is filed with GitHub's Bug issue type");
+	assert.deepEqual(issuePayload.labels, ["from-discord"], "Discord provenance stays a label");
 
 	// A second report reuses the cached installation token.
-	await createBugReportIssue({ title: "[Discord] t2", body: "b" });
+	await createFeedbackIssue({ type: "feature", title: "[Discord] t2", body: "b" });
 	assert.equal(
 		calls.filter((call) => call.url.includes("/access_tokens")).length,
 		1,
 		"the installation token is minted once and reused",
 	);
+	const featureCall = calls.filter((call) => call.url.includes("/issues")).at(-1);
+	const featurePayload = JSON.parse(String(featureCall?.init?.body)) as { type?: string };
+	assert.equal(featurePayload.type, "Feature", "a feature request is filed with GitHub's Feature issue type");
+
+	globalThis.fetch = realFetch;
+	clearAppEnv();
+}
+
+// A disabled organization issue type must not stop the feedback being filed:
+// GitHub's 422 names the field, the retry drops only that metadata, and the body
+// still carries `Type: …` for triage.
+{
+	const { privateKey } = generateKeyPairSync("rsa", {
+		modulusLength: 2048,
+		privateKeyEncoding: { type: "pkcs8", format: "pem" },
+	});
+	process.env.GITHUB_APP_ID = "123456";
+	process.env.GITHUB_APP_INSTALLATION_ID = "999888";
+	process.env.GITHUB_APP_PRIVATE_KEY = privateKey.replace(/\n/g, "\\n");
+	__resetInstallationTokenCache();
+
+	let issueAttempts = 0;
+	const calls = stubGitHub((url) => {
+		if (url.includes("/access_tokens")) {
+			return new Response(JSON.stringify({ token: "ghs_installation_token" }), { status: 201 });
+		}
+		issueAttempts += 1;
+		if (issueAttempts === 1) {
+			return new Response(
+				JSON.stringify({
+					message: "Validation Failed",
+					errors: [{ resource: "Issue", field: "type", code: "invalid" }],
+				}),
+				{ status: 422 },
+			);
+		}
+		return new Response(JSON.stringify({ number: 6, html_url: "https://example/6" }), { status: 201 });
+	});
+
+	const result = await createFeedbackIssue({ type: "feature", title: "t", body: "Type: Feature" });
+	assert.equal(result.ok, true, "feedback is still filed when the issue type is rejected");
+	assert.equal(issueAttempts, 2, "only the rejected metadata is retried");
+	const retryPayload = JSON.parse(String(calls.at(-1)?.init?.body)) as { type?: string; labels?: string[] };
+	assert.equal(retryPayload.type, undefined, "the disabled issue type is omitted on retry");
+	assert.deepEqual(retryPayload.labels, ["from-discord"], "unrelated metadata is kept on retry");
 
 	globalThis.fetch = realFetch;
 	clearAppEnv();
@@ -536,8 +647,8 @@ assert.equal(getAppConfig().privateKey, null, "private key is unset");
 	process.env.GITHUB_APP_PRIVATE_KEY = "not-a-key";
 	__resetInstallationTokenCache();
 	const calls = stubGitHub(() => new Response("{}"));
-	await createBugReportIssue({ title: "[Discord] t", body: "b" });
-	await createBugReportIssue({ title: "[Discord] t", body: "b" });
+	await createFeedbackIssue({ type: "bug", title: "[Discord] t", body: "b" });
+	await createFeedbackIssue({ type: "bug", title: "[Discord] t", body: "b" });
 	assert.equal(calls.length, 0, "a bad key is retried rather than cached as a failure");
 	globalThis.fetch = realFetch;
 	clearAppEnv();

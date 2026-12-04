@@ -14,7 +14,7 @@ This Discord bot designed for the Dungeon Blitz: R—The Minesa Studios Discord 
 
 ## Commands
 
-The bot is public: a short player set (`/account`, `/player`, `/daily`, `/lobby`) is registered **globally**, so every guild the bot is added to offers it, while the shop, `/authorize`, `/report-bug` and the staff commands stay on the community server (`DISCORD_GUILD_ID`) — an administrator of a foreign guild must not get `/admin ban`, `/server` or `/env` on our game. `npm run build` (run on every production deploy) overwrites both sets — see [Command registration](#command-registration).
+The bot is public: a short player set (`/account`, `/player`, `/daily`, `/lobby`) is registered **globally**, so every guild the bot is added to offers it, while the shop, `/authorize`, `/feedback` and the staff commands stay on the community server (`DISCORD_GUILD_ID`) — an administrator of a foreign guild must not get `/admin ban`, `/server` or `/env` on our game. `npm run build` (run on every production deploy) overwrites both sets — see [Command registration](#command-registration).
 
 Every reply is a Components V2 **container**; follow-up actions are buttons, select menus and modals on that message rather than extra commands. Game icons (classes, disciplines, currencies) are application emojis — see [Emojis](#emojis).
 
@@ -26,7 +26,7 @@ Every reply is a Components V2 **container**; follow-up actions are buttons, sel
 - `/lobby world [channel]` (administrator, every guild) moves the game's world (lobby) chat to a Discord channel: the game server links its Discord lobby to that channel (Discord "Linked Channels"), so players speak there as themselves through the game. Give a channel as `#channel-name`, `<#id>` or a raw id; `none` returns to the server's default channel, and running it with no channel shows the channel in use now. The reply only says the channel moved once the game server confirms the link. The game holds one lobby link at a time, so the last guild to move it wins. See [Linked lobby chat](#linked-lobby-chat).
 - `/authorize [connection]` sends owner-bound Discord OAuth links that connect a player's Discord account to the game's Discord surfaces: the Game Stats widget on their profile, the Social SDK's friends and rich presence, and its lobbies and chat. `connection` picks one; without it the reply offers a link for each, plus an "everything" link that authorizes them together. Links expire after 10 minutes and only the player who invoked the command can complete them.
 - `/packs` opens the pack shop with the player's current spendable Royal Sigil balance at the top: Sponsor (free, once, Sponsor role), Booster (free, once, for members who have boosted the community server for 7 days — the member's `premium_since` is always read on `DISCORD_GUILD_ID`, whatever guild `/packs` was run in), and the paid Supporter, Adventurer, Hero and Champions' packs. Each pack shows its banner from `assets/packs/<id>.png`, served from the production deployment, and what it hands out matches that banner, trove keys (`DragonKeys`) included; a pack promising several mounts or dyes never rolls the same one twice. The Booster claim is recorded in the `packClaims` collection rather than on the profile, so a booster needs no linked GitHub account. It writes each pack's rewards straight into the chosen character's save: credit is deducted (or the one-time Sponsor Pack claim recorded) before the rewards roll, and a purchase whose rewards cannot be written is refunded automatically. Every write is addressed by the `_id` of the save document the shop read the character from, and each reward is **confirmed by reading the character back out of the save** — a write MongoDB accepted but the save does not show is reported as failed (and refunded) instead of confirmed, so the shop can never charge for rewards nobody can find.
-- `/report-bug` opens a modal and files the report as a GitHub issue in the private tracker, recording the reporter as their Discord username and user ID and optionally linking screenshots they upload. Any member can use it in the server, one report per 10 minutes; the confirmation is ephemeral and quotes the issue number rather than a link, because the tracker is private.
+- `/feedback` opens a modal for either a bug report or a feature request and files it as a GitHub issue in the private tracker, recording the reporter as their Discord username and user ID and optionally linking screenshots they upload. Any member can use it in the server, one feedback item per 10 minutes; the confirmation is ephemeral and quotes the issue number rather than a link, because the tracker is private.
 - `/admin profile player` (administrator) shows a player's Discord and GitHub identity, sponsor state, shop credit and every live character's balances.
 - `/admin ban target duration [reason]` (administrator) bans a Discord member from the game for a limited time. `duration` is one of `1-hour`, `1-day`, `3-days`, `7-days`, `30-days` or `Permanent`; the bot resolves the member to their linked game user and asks the game server to enforce it, which also drops a live session.
 - `/admin unban target [reason]` (administrator) lifts a game ban, permanent or otherwise.
@@ -52,7 +52,7 @@ Every reply is a Components V2 **container**; follow-up actions are buttons, sel
 
 `scripts/register.ts` (`npm run build`) does three bulk overwrites, in this order:
 
-1. `PUT /applications/{app}/guilds/{DISCORD_GUILD_ID}/commands` with the community set — `/packs`, `/authorize`, `/report-bug` — and the staff set — `/admin`, `/server`, `/env`, `/diagnose`, `/mailbox` — so they are offered on the community server only. Guild commands update instantly.
+1. `PUT /applications/{app}/guilds/{DISCORD_GUILD_ID}/commands` with the community set — `/packs`, `/authorize`, `/feedback` — and the staff set — `/admin`, `/server`, `/env`, `/diagnose`, `/mailbox` — so they are offered on the community server only. Guild commands update instantly.
 2. `PUT /applications/{app}/commands` with the public set — `/account`, `/player`, `/daily`, `/lobby` (`guild`, `world`) — plus the Activity's Entry Point command, which the global overwrite must carry. Global commands propagate to every guild the bot is in; Discord can take up to an hour to publish a change.
 3. The linked role metadata (`is_sponsor`, `contributor`), which is application-wide.
 
@@ -226,13 +226,13 @@ The game's Entry Point command launches the web client as a Discord Activity; it
 
 The `/` mapping is what lets the page and its files load at all; `/game-ws` is the game socket (and its dungeon-server siblings `/game-ws/1`, `/game-ws/2`, … — one prefix covers them all). Without a mapping that reaches the WebSocket route, the activity renders the game but stops on "Connecting to World…": the browser is told to open `wss://<application id>.discordsays.com/game-ws` and Discord has nothing to forward it to. When members report exactly that stall, this mapping is the first thing to check — it lives in the portal, so a deploy cannot fix it.
 
-## Bug reports (`/report-bug`)
+## Player feedback (`/feedback`)
 
-Every member of the server can file a bug straight into the private issue tracker. The command checks a per-player cooldown first, opens a modal (title, details, optional steps, optional screenshots), then POSTs to `POST /repos/{owner}/{repo}/issues`.
+Every member of the server can file a bug or feature request straight into the private issue tracker. The command checks a per-player cooldown first, opens a modal (a Bug/Feature radio, summary, details, optional steps or use case, optional screenshots), then POSTs to `POST /repos/{owner}/{repo}/issues`.
 
-The issue body records the reporter as **Discord username followed by the user ID in parentheses** (`Reported by hansklein (1234567890)`), then the two text fields. It does not record the server or a timestamp: every report lands in the one tracker, and GitHub stamps its own open time. **Both text fields are wrapped in fenced code blocks on purpose** — without the fence a player could inject an `@everyone` ping or a tracking link into a ticket that staff read. The tracker is private, but it is still a shared surface.
+The radio choice becomes GitHub's **issue type metadata**: `Bug` or `Feature`. The body also starts with `Type: Bug` or `Type: Feature`, then records the reporter as **Discord username followed by the user ID in parentheses** (`Reported by hansklein (1234567890)`), then the two text fields. A bug's third field is rendered as **Steps to reproduce**; a feature's as **Use case**. The body does not record the server or a timestamp: every report lands in the one tracker, and GitHub stamps its own open time. **Both text fields are wrapped in fenced code blocks on purpose** — without the fence a player could inject an `@everyone` ping or a tracking link into a ticket that staff read. The tracker is private, but it is still a shared surface.
 
-Reports are labelled `from-discord` so Discord filings are filterable. The title carries no `[Discord]` prefix: the label already records provenance, and a prefix only spends the title budget restating it. A label that does not exist yet makes GitHub reject the whole request with a `422`, so the bot retries once without labels — the command works on a fresh tracker with no manual setup.
+Reports are labelled `from-discord` so Discord filings are filterable. The title carries no `[Discord]` prefix: the label already records provenance, and a prefix only spends the title budget restating it. A missing label or disabled issue type makes GitHub reject the whole request with a `422`, so the bot retries without only the rejected metadata — the feedback is still filed and the type remains visible in the body.
 
 ### Screenshots and videos
 
@@ -248,7 +248,7 @@ The files sit behind the private repository's permissions, so only people who ca
 
 Each submitted attachment id is resolved against the interaction's resolved attachments before it is used, so an id the bot cannot vouch for — or one whose URL is missing or not HTTPS — is dropped rather than linked blindly. The destination is wrapped in `<>`, so a file named `a)b.png` cannot close the Markdown link early. Non-HTTPS URLs are dropped outright, so a crafted value cannot smuggle a `javascript:` or `data:` link into a ticket staff read.
 
-`FileUpload` is component type 19, new enough that a Discord client which does not understand it rejects the whole modal — taking the working text-only flow down with it. It is therefore behind `BUG_REPORT_ALLOW_UPLOADS`, which **defaults to on**. If `/report-bug` ever stops opening its modal, set the flag to `false` and redeploy: reporting goes back to text-only with no code change.
+`FileUpload` is component type 19, new enough that a Discord client which does not understand it rejects the whole modal — taking the working text-only flow down with it. It is therefore behind `FEEDBACK_ALLOW_UPLOADS`, which **defaults to on**. If `/feedback` ever stops opening its modal, set the flag to `false` and redeploy: feedback goes back to text-only with no code change.
 
 Confirmation is ephemeral and quotes the issue number (`#412`), not the URL. The repo is private, so a player following the link would only meet a `403`; staff correlate by number.
 
@@ -275,13 +275,13 @@ This is deliberately separate from `GITHUB_TOKEN`, which backs the sponsor and c
 - `GITHUB_APP_INSTALLATION_ID` — from the install confirmation URL.
 - `GITHUB_APP_PRIVATE_KEY` — the downloaded `.pem` contents. A dashboard field is one line, so paste it with `\n` escapes (or real newlines); the bot normalises both, and strips stray wrapping quotes. A key it cannot parse is reported as a setup error rather than failing silently.
 - `GITHUB_ISSUES_REPO_OWNER` / `GITHUB_ISSUES_REPO_NAME` — optional, default `theminesastudios` / `private-dungeon-blitz-r`.
-- `BUG_REPORT_COOLDOWN_MS` — optional, default 10 minutes. A malformed or negative value falls back to the default rather than disabling the guard; set `0` deliberately to lift it.
-- `BUG_REPORT_ALLOW_UPLOADS` — optional, default on. Set `false` to drop the screenshot upload from the modal; see [Screenshots and videos](#screenshots-and-videos) for why the escape hatch exists.
-- `BUG_REPORT_ATTACHMENT_BRANCH` — optional, default `bug-report-attachments`. The tracker branch uploaded files are committed to.
+- `FEEDBACK_COOLDOWN_MS` — optional, default 10 minutes. A malformed or negative value falls back to the default rather than disabling the guard; set `0` deliberately to lift it. `BUG_REPORT_COOLDOWN_MS` is still read as a legacy fallback.
+- `FEEDBACK_ALLOW_UPLOADS` — optional, default on. Set `false` to drop the screenshot upload from the modal; see [Screenshots and videos](#screenshots-and-videos) for why the escape hatch exists. `BUG_REPORT_ALLOW_UPLOADS` is still read as a legacy fallback.
+- `FEEDBACK_ATTACHMENT_BRANCH` — optional, default `bug-report-attachments`. The tracker branch uploaded files are committed to. `BUG_REPORT_ATTACHMENT_BRANCH` is still read as a legacy fallback.
 
-Missing or unusable app credentials make the command reply "Bug reporting is not set up on the bot right now". A `404` from the token endpoint almost always means the app is not installed on the repository, or the installation ID is stale after a reinstall.
+Missing or unusable app credentials make the command reply "Feedback is not set up on the bot right now". A `404` from the token endpoint almost always means the app is not installed on the repository, or the installation ID is stale after a reinstall.
 
-Cooldowns live in the `bugReports` collection of the profile database (`PROFILE_MONGODB_DB_NAME`, default `minidb`), keyed by Discord ID, alongside a short history of what that player filed. A cooldown lookup that fails **allows** the report and logs — a database outage must not take bug reporting down with it.
+Cooldowns live in the `bugReports` collection of the profile database (`PROFILE_MONGODB_DB_NAME`, default `minidb`), keyed by Discord ID, alongside a short history of what that player filed; the collection keeps its original name so existing cooldowns carry over. A cooldown lookup that fails **allows** the feedback and logs — a database outage must not take player feedback down with it.
 
 ## Game wallet database
 
