@@ -2,33 +2,24 @@
  * `/install` — the public bot invite.
  *
  * The bot can technically be invited with Discord's bare application URL, but
- * that installs it with no channel permissions: `/lobby` then cannot read the
- * channel it is asked to link, and the game server's relay cannot read or post
- * chat. This endpoint is the one link server owners should use, because it
- * carries the scopes and the minimum channel permissions the integration needs:
+ * that installs it with no explicit channel permissions: `/lobby` can then be
+ * unable to read the channel it is asked to link. This endpoint is the one link
+ * server owners should use, because it carries the scopes and the minimum
+ * channel permission the integration needs:
  *
- *   View Channel      — resolve and validate the linked channel
- *   Send Messages     — relay game chat when no webhook can be used
- *   Read Message History — relay Discord messages back into game chat
- *   Manage Webhooks   — post game lines under the speaker's name and avatar
+ *   View Channel — resolve and validate the linked channel
  *
- * Discord evaluates those as a request only: a server admin can still narrow
- * them per channel afterward, at the cost of the relay features that need them.
+ * Chat itself is synchronized by Discord's Linked Channels through the game's
+ * lobby; the bot neither posts game lines nor reads channel history itself.
+ * Discord evaluates the permission as a request only: a server admin can still
+ * narrow it per channel afterward, at the cost of linking that channel.
  */
 
 const DISCORD_AUTHORIZE_URL = "https://discord.com/oauth2/authorize";
 
 const VIEW_CHANNEL = 1n << 10n;
-const SEND_MESSAGES = 1n << 11n;
-const READ_MESSAGE_HISTORY = 1n << 16n;
-const MANAGE_WEBHOOKS = 1n << 29n;
 
-export const BOT_INSTALL_PERMISSIONS = (
-	VIEW_CHANNEL |
-	SEND_MESSAGES |
-	READ_MESSAGE_HISTORY |
-	MANAGE_WEBHOOKS
-).toString();
+export const BOT_INSTALL_PERMISSIONS = VIEW_CHANNEL.toString();
 
 function cleanEnvValue(value: string | undefined): string {
 	const trimmed = value?.trim() ?? "";

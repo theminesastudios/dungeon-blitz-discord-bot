@@ -50,7 +50,7 @@ Every reply is a Components V2 **container**; follow-up actions are buttons, sel
 
 ### Public install link
 
-`/install` (served by `api/install.ts`) redirects to Discord's application authorization page with the `bot` and `applications.commands` scopes and the minimum channel permissions the chat integration needs: **View Channel**, **Send Messages**, **Read Message History** and **Manage Webhooks**. The first three let the relay validate, post to and read the linked channel; Manage Webhooks lets game lines appear under the speaker's name and avatar instead of the bot's. Do not replace this with Discord's bare application invite: that installs the bot with no channel permissions, so `/lobby` can be offered but the chat link cannot work.
+`/install` (served by `api/install.ts`) redirects to Discord's application authorization page with the `bot` and `applications.commands` scopes and the minimum channel permission the chat integration needs: **View Channel**, so `/lobby` can resolve and validate the linked channel. Chat itself is synchronized by Discord's Linked Channels through the game's lobby; the bot neither posts game lines nor reads channel history itself. Do not replace this with Discord's bare application invite: that installs the bot with no explicit channel permissions, so `/lobby` can be offered but be unable to validate the chosen channel.
 
 ### Command registration
 

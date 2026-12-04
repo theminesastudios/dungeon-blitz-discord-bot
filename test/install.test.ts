@@ -40,7 +40,7 @@ try {
 	assert.equal(parsed.searchParams.get("client_id"), "1447954255452311695");
 	assert.equal(parsed.searchParams.get("scope"), "bot applications.commands");
 	assert.equal(parsed.searchParams.get("permissions"), BOT_INSTALL_PERMISSIONS);
-	assert.equal(BOT_INSTALL_PERMISSIONS, "536939520", "view, send, history and webhook permissions");
+	assert.equal(BOT_INSTALL_PERMISSIONS, "1024", "view-channel permission only");
 
 	const redirect = await request();
 	assert.equal(redirect.status, 302);
