@@ -13,6 +13,10 @@
 		{
 			"source": "/",
 			"destination": "/api/index"
+		},
+		{
+			"source": "/install",
+			"destination": "/api/install"
 		}
 	],
 	"functions": {

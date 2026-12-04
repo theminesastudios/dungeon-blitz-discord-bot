@@ -2,9 +2,9 @@
 
 ## Play now
 
-**[Play in browser](https://dungeonblitzr.theminesa.studio/web)** · **[Join the Discord community](https://discord.gg/minesa)**
+**[Play in browser](https://dungeonblitzr.theminesa.studio/web)** · **[Add the bot to your server](https://discord-github-assistant-bot.vercel.app/install)** · **[Join the Discord community](https://discord.gg/minesa)**
 
-1. Join the community and run `/account create`.
+1. Join the community and run `/account create` (or add the bot to your own server and run it there).
 2. Select **Verify with Discord** and authorize with your verified Discord email.
 3. Return to Discord to **Set password**, then sign in with your Discord email — or use **Discord login** in-game without setting a password.
 
@@ -14,7 +14,7 @@ This Discord bot designed for the Dungeon Blitz: R—The Minesa Studios Discord 
 
 ## Commands
 
-The bot is public: a short player set (`/account`, `/player`, `/daily`, `/lobby`) is registered **globally**, so every guild the bot is added to offers it, while the shop, `/authorize`, `/feedback` and the staff commands stay on the community server (`DISCORD_GUILD_ID`) — an administrator of a foreign guild must not get `/admin ban`, `/server` or `/env` on our game. `npm run build` (run on every production deploy) overwrites both sets — see [Command registration](#command-registration).
+The bot is public: a short player set (`/account`, `/player`, `/daily`, `/lobby`) is registered **globally**, so every guild the bot is added to offers it, while the shop, `/authorize`, `/feedback` and the staff commands stay on the community server (`DISCORD_GUILD_ID`) — an administrator of a foreign guild must not get `/admin ban`, `/server` or `/env` on our game. Server owners install it from [`/install`](https://discord-github-assistant-bot.vercel.app/install), which asks Discord for the channel permissions the chat relay needs. `npm run build` (run on every production deploy) overwrites both command sets — see [Command registration](#command-registration).
 
 Every reply is a Components V2 **container**; follow-up actions are buttons, select menus and modals on that message rather than extra commands. Game icons (classes, disciplines, currencies) are application emojis — see [Emojis](#emojis).
 
@@ -47,6 +47,10 @@ Every reply is a Components V2 **container**; follow-up actions are buttons, sel
 - `/env view [key]`, `/env set key value`, `/env clear key` (administrator) read and change the live game server's `src/server/.env` without an ssh session, e.g. `/env set SERVER_LOGS off`. A change is written at once but applies at the next restart; the answer says whether one is owed and offers `/server`'s five-minute restart button for the deploy branch. `clear` leaves `KEY=` (empty), which a restart applies; a deleted line would keep its old value. The game server decides what may change: secrets (tokens, passwords, keys, Mongo URIs, credential URLs) are never sent to Discord and cannot be set from it, nor can the keys the restart's shell, git, pm2 or node act on (`NODE_*`, `GIT_*`, `PATH`, `DEPLOY_BRANCH`, …). Each change is appended to `src/server/data/env-changes.log` on the VM with the Discord id that made it. Needs a game server with `/api/admin/server/env`.
 
 `/admin` is administrator-gated as a whole (a server can widen that in **Integrations**). `/admin ban` and `/admin unban` additionally check **Manage Server**, which an Administrator also holds.
+
+### Public install link
+
+`/install` (served by `api/install.ts`) redirects to Discord's application authorization page with the `bot` and `applications.commands` scopes and the minimum channel permissions the chat integration needs: **View Channel**, **Send Messages**, **Read Message History** and **Manage Webhooks**. The first three let the relay validate, post to and read the linked channel; Manage Webhooks lets game lines appear under the speaker's name and avatar instead of the bot's. Do not replace this with Discord's bare application invite: that installs the bot with no channel permissions, so `/lobby` can be offered but the chat link cannot work.
 
 ### Command registration
 
