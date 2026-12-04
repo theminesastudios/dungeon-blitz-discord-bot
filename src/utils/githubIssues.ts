@@ -3,7 +3,7 @@ import { MongoClient, type Collection } from "mongodb";
 import { errorMessage, logError, logWarn } from "./logger.js";
 
 /**
- * Bug reports filed from Discord into the private issue tracker.
+ * Player feedback filed from Discord into the private issue tracker.
  *
  * Authentication is a GitHub App, not a personal token: the app belongs to the
  * studio rather than to whoever set it up, so it survives staff turnover and
@@ -15,7 +15,7 @@ import { errorMessage, logError, logWarn } from "./logger.js";
 
 const DEFAULT_REPO_OWNER = "theminesastudios";
 const DEFAULT_REPO_NAME = "private-dungeon-blitz-r";
-const GITHUB_API_VERSION = "2022-11-28";
+const GITHUB_API_VERSION = "2026-03-10";
 const GITHUB_API_URL = "https://api.github.com";
 
 /** Label applied to reports, so Discord filings are filterable. */
@@ -42,6 +42,8 @@ const REPORT_HISTORY_LIMIT = 10;
 const MONGO_SERVER_SELECTION_TIMEOUT_MS = 5_000;
 const MONGO_SOCKET_TIMEOUT_MS = 8_000;
 
+export type FeedbackType = "bug" | "feature";
+
 export type IssueFailureReason =
 	| "not-configured"
 	| "unauthorized"
@@ -61,7 +63,7 @@ export type CreateIssueResult =
  * The app's private key signs a short-lived JWT, which GitHub exchanges for an
  * installation access token. That token — not the key — is what actually calls
  * the API, and it is cached until shortly before it expires so a busy minute
- * does not mint one token per bug report.
+ * does not mint one token per report.
  * ------------------------------------------------------------------ */
 
 export type AppAuthResult =
@@ -168,7 +170,7 @@ async function requestInstallationToken(): Promise<AppAuthResult> {
 		let detail = text;
 		try {
 			const parsed = JSON.parse(text) as GitHubIssueResponse;
-			if (parsed.message) detail = parsed.message;
+			if (parsed.message) detail = gitHubFailureDetail(text, parsed);
 		} catch {
 			// Non-JSON body; the raw text is the best available detail.
 		}
@@ -221,7 +223,7 @@ export function getIssueRepo(): { owner: string; repo: string } {
 }
 
 export function getReportCooldownMs(): number {
-	const raw = process.env.BUG_REPORT_COOLDOWN_MS?.trim();
+	const raw = (process.env.FEEDBACK_COOLDOWN_MS ?? process.env.BUG_REPORT_COOLDOWN_MS)?.trim();
 	if (!raw) return DEFAULT_COOLDOWN_MS;
 	const parsed = Number(raw);
 	// A malformed or negative value falls back rather than disabling the guard,
@@ -312,6 +314,7 @@ function renderAttachment(attachment: ReportAttachment): string {
  * tracker is private, but it is still a shared surface.
  */
 export function buildIssueBody(input: {
+	type: FeedbackType;
 	reporterId: string;
 	reporterUsername: string | null;
 	description: string;
@@ -330,6 +333,7 @@ export function buildIssueBody(input: {
 	);
 
 	return [
+		`Type: ${input.type === "feature" ? "Feature" : "Bug"}`,
 		`Reported by ${reporter}`,
 		"",
 		"## Description",
@@ -337,7 +341,7 @@ export function buildIssueBody(input: {
 		input.description.trim(),
 		"```",
 		"",
-		"## Steps to reproduce",
+		input.type === "feature" ? "## Use case" : "## Steps to reproduce",
 		"```",
 		steps,
 		"```",
@@ -351,7 +355,16 @@ type GitHubIssueResponse = {
 	number?: number;
 	html_url?: string;
 	message?: string;
+	errors?: Array<{ resource?: string; field?: string; code?: string; message?: string }>;
 };
+
+function gitHubFailureDetail(text: string, parsed: GitHubIssueResponse): string {
+	if (!parsed.message) return text;
+	const errors = (parsed.errors ?? [])
+		.map((error) => [error.resource, error.field, error.code, error.message].filter(Boolean).join(" "))
+		.filter(Boolean);
+	return [parsed.message, ...errors].join(": ");
+}
 
 /** Maps an HTTP status onto the failure the command turns into a player-facing message. */
 function reasonForStatus(status: number, body: string): IssueFailureReason {
@@ -371,7 +384,7 @@ async function postIssue(
 	token: string,
 	owner: string,
 	repo: string,
-	payload: { title: string; body: string; labels?: string[] },
+	payload: { title: string; body: string; labels?: string[]; type?: string },
 ): Promise<CreateIssueResult> {
 	const response = await fetch(issuesUrl(owner, repo), {
 		method: "POST",
@@ -391,7 +404,7 @@ async function postIssue(
 		let detail = text;
 		try {
 			const parsed = JSON.parse(text) as GitHubIssueResponse;
-			if (parsed.message) detail = parsed.message;
+			if (parsed.message) detail = gitHubFailureDetail(text, parsed);
 		} catch {
 			// GitHub returned something that is not JSON; the raw text is the best detail.
 		}
@@ -412,11 +425,13 @@ async function postIssue(
 }
 
 /**
- * Files one issue. An unknown label makes GitHub reject the whole request with 422, so
- * a rejection that names the label is retried once without labels — that keeps this
- * working on a fresh tracker with no manual setup.
+ * Files one issue as Bug or Feature metadata. An unknown label or a disabled
+ * organization issue type makes GitHub reject the whole request with 422, so the
+ * rejected metadata is dropped and the request retried — filing the player's
+ * feedback matters more than the taxonomy, and the type is still in the body.
  */
-export async function createBugReportIssue(input: {
+export async function createFeedbackIssue(input: {
+	type: FeedbackType;
 	title: string;
 	body: string;
 }): Promise<CreateIssueResult> {
@@ -424,32 +439,47 @@ export async function createBugReportIssue(input: {
 	if (!auth.ok) return auth;
 
 	const { owner, repo } = getIssueRepo();
+	const issueType = input.type === "feature" ? "Feature" : "Bug";
+	let omitLabel = false;
+	let omitType = false;
 
-	let result: CreateIssueResult;
-	try {
-		result = await postIssue(auth.token, owner, repo, {
-			title: input.title,
-			body: input.body,
-			labels: [REPORT_LABEL],
+	// At most one initial attempt plus two metadata-stripping retries. A 422 means
+	// no issue was created, so retrying cannot duplicate player feedback.
+	for (let attempt = 0; attempt < 3; attempt += 1) {
+		let result: CreateIssueResult;
+		try {
+			result = await postIssue(auth.token, owner, repo, {
+				title: input.title,
+				body: input.body,
+				...(omitLabel ? {} : { labels: [REPORT_LABEL] }),
+				...(omitType ? {} : { type: issueType }),
+			});
+		} catch (error) {
+			return { ok: false, reason: "unavailable", detail: errorMessage(error) };
+		}
+
+		if (result.ok || result.reason !== "invalid") return result;
+
+		const detail = result.detail.toLowerCase();
+		const labelRejected: boolean = !omitLabel && detail.includes("label");
+		const typeRejected: boolean = !omitType && detail.includes("type");
+		if (!labelRejected && !typeRejected) return result;
+
+		omitLabel ||= labelRejected;
+		omitType ||= typeRejected;
+		logWarn("githubIssues", "GitHub rejected issue metadata; retrying without it", {
+			repo: `${owner}/${repo}`,
+			label: labelRejected ? REPORT_LABEL : undefined,
+			type: typeRejected ? issueType : undefined,
+			detail: result.detail,
 		});
-	} catch (error) {
-		return { ok: false, reason: "unavailable", detail: errorMessage(error) };
 	}
 
-	if (result.ok || result.reason !== "invalid") return result;
-	if (!result.detail.toLowerCase().includes(REPORT_LABEL)) return result;
-
-	logWarn("githubIssues", `Label "${REPORT_LABEL}" rejected; filing without it`, {
-		repo: `${owner}/${repo}`,
-		detail: result.detail,
-	});
-	// The installation token is spent either way, but it outlives this retry by
-	// nearly an hour, so a second copy is not needed.
-	try {
-		return await postIssue(auth.token, owner, repo, { title: input.title, body: input.body });
-	} catch (error) {
-		return { ok: false, reason: "unavailable", detail: errorMessage(error) };
-	}
+	return {
+		ok: false,
+		reason: "invalid",
+		detail: "GitHub repeatedly rejected the issue metadata.",
+	};
 }
 
 /* ------------------------------------------------------------------
@@ -463,17 +493,18 @@ export async function createBugReportIssue(input: {
 /** A type alias rather than an `interface`: only aliases get the implicit index
  * signature `Collection<T>` requires, and an explicit `extends Document` would clash
  * with the `$push` operator's own field typing. */
-type BugReportEntry = {
+type FeedbackReportEntry = {
+	type?: FeedbackType;
 	number: number;
 	url: string;
 	title: string;
 	atMs: number;
 };
 
-type RawBugReportDocument = {
+type RawFeedbackDocument = {
 	_id: string;
 	lastReportAtMs?: number;
-	reports?: BugReportEntry[];
+	reports?: FeedbackReportEntry[];
 };
 
 let clientPromise: Promise<MongoClient> | null = null;
@@ -499,11 +530,12 @@ async function getClient(): Promise<MongoClient> {
 	return clientPromise;
 }
 
-async function getReportsCollection(): Promise<Collection<RawBugReportDocument>> {
+async function getReportsCollection(): Promise<Collection<RawFeedbackDocument>> {
 	const client = await getClient();
 	return client
 		.db(process.env.PROFILE_MONGODB_DB_NAME?.trim() || "minidb")
-		.collection<RawBugReportDocument>("bugReports");
+		// Kept under the original name so existing cooldowns and report history carry over.
+		.collection<RawFeedbackDocument>("bugReports");
 }
 
 /**
@@ -536,9 +568,9 @@ export async function getReportCooldownRemainingMs(discordId: string): Promise<n
 }
 
 /** Stamps the cooldown and keeps a short history of what this player filed. */
-export async function recordBugReport(
+export async function recordFeedback(
 	discordId: string,
-	report: { number: number; url: string; title: string },
+	report: { type: FeedbackType; number: number; url: string; title: string },
 ): Promise<void> {
 	const normalized = discordId.trim();
 	if (!normalized) return;
@@ -559,7 +591,7 @@ export async function recordBugReport(
 	} catch (error) {
 		// The issue is already filed, so a bookkeeping failure is not worth surfacing
 		// to the player; it only means their next report is not rate-limited.
-		logError("githubIssues", "Failed to record bug report", {
+		logError("githubIssues", "Failed to record feedback", {
 			discordId: normalized,
 			error: errorMessage(error),
 		});

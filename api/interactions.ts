@@ -45,7 +45,7 @@ import {
   packsCharacterSelectComponent,
   packsHistoryComponent,
 } from "../src/commands/packs.js";
-import { reportBugCommand, reportBugModal } from "../src/commands/report-bug.js";
+import { feedbackCommand, feedbackModal } from "../src/commands/feedback.js";
 import { diagnoseCommand } from "../src/commands/diagnose.js";
 import { envCommand } from "../src/commands/env.js";
 import { mailboxCommand, mailboxModalHandler } from "../src/commands/mailbox.js";
@@ -118,12 +118,12 @@ const publicCommandModules: CommandModule[] = [
 /**
  * Player commands offered on the community guild (DISCORD_GUILD_ID) only: the
  * shop (its Booster pack is tied to that guild anyway), Social SDK
- * authorization and bug reports into the private tracker.
+ * authorization and feedback into the private tracker.
  */
 const communityCommandModules: CommandModule[] = [
   authorizeCommand,
   packsCommand,
-  reportBugCommand,
+  feedbackCommand,
 ];
 
 /** The staff set: registered on the community guild (DISCORD_GUILD_ID) only. */
@@ -169,7 +169,7 @@ const componentModules: ComponentModule[] = [
 const modalModules: ModalModule[] = [
   ...accountModals,
   grantAmountModal,
-  reportBugModal,
+  feedbackModal,
   mailboxModalHandler,
 ];
 
