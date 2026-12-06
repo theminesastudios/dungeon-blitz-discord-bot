@@ -1,4 +1,4 @@
-import type { CommandInteraction } from "mini-interactions";
+import type { CommandInteraction } from "@minesa-org/mini-interaction";
 import { getSponsorDonationInfo } from "../utils/githubSponsors.js";
 import { buildSponsorHistory, fetchGithubSponsorEvents, formatSponsorHistory } from "../utils/sponsorHistory.js";
 import { isAdministrator } from "../utils/discordInteractions.js";

@@ -1,4 +1,4 @@
-import type { CommandInteraction } from "mini-interactions";
+import type { CommandInteraction } from "@minesa-org/mini-interaction";
 import { broadcastGameMaintenance } from "../utils/gameMaintenance.js";
 import { isAdministrator } from "../utils/discordInteractions.js";
 

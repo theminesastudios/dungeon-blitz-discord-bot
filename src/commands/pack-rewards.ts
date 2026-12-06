@@ -1,7 +1,7 @@
 import type {
 	AutocompleteContext,
 	CommandInteraction,
-} from "mini-interactions";
+} from "@minesa-org/mini-interaction";
 import {
 	getPlayerProfile,
 	resetPackLedger,

@@ -4,7 +4,7 @@ import { restartGameServer } from "../src/utils/gameServerDeploy.js";
 import { errorMessage, logError, logInfo, startTimer } from "../src/utils/logger.js";
 
 /**
- * The scheduled restart of the live game server — `0 3 * * *` in wrangler.jsonc.
+ * The scheduled restart of the live game server — `0 3 * * *` in vercel.json.
  *
  * It does two things and neither of them blocks: it asks the game server for a restart onto
  * the branch that is already deployed, with the five-minute warning every player receives in
@@ -17,9 +17,9 @@ import { errorMessage, logError, logInfo, startTimer } from "../src/utils/logger
  * branch moved but whose process kept running serves yesterday's build. Restarting at a fixed
  * quiet hour makes the deployed commit match the branch without anyone remembering to.
  *
- * Auth: the cron secret (CRON_SECRET) or the VM's shared secret (HEALTH_CHECK_SECRET),
+ * Auth: the Vercel cron secret (CRON_SECRET) or the VM's shared secret (HEALTH_CHECK_SECRET),
  * and DISCORD_MAINTENANCE_API_SECRET so an administrator can trigger or rehears it by hand.
- * GET works because schedulers conventionally send GET.
+ * GET works because Vercel Cron only sends GET.
  *
  * Knobs: `DAILY_RESTART_ENABLED=false` disarms the schedule (`?run=now` still runs it, which
  * is how a disarmed deployment is tested), `DAILY_RESTART_WARNING_SECONDS` changes the

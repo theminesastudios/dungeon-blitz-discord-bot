@@ -7,8 +7,8 @@ import {
 	RadioBuilder,
 	TextInputBuilder,
 	TextInputStyle,
-} from "mini-interactions";
-import type { CommandInteraction, ModalSubmitInteraction } from "mini-interactions";
+} from "@minesa-org/mini-interaction";
+import type { CommandInteraction, ModalSubmitInteraction } from "@minesa-org/mini-interaction";
 import type { APIAttachment } from "discord-api-types/v10";
 import {
 	buildIssueBody,

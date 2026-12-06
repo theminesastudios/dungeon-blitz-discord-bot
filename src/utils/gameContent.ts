@@ -1,4 +1,4 @@
-import { waitUntil } from "./background.js";
+import { waitUntil } from "@vercel/functions";
 import { applyItemNames, type GameItemNameEntry } from "./gameItemNames.js";
 import { fetchGameServerAdmin } from "./gameMaintenance.js";
 

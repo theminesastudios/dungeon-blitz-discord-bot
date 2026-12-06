@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-process.env.MONGODB_URI ??= "mongodb://localhost:27017/test";
-
-const { nextSteps, playerReportLines } = await import("../src/commands/widget-status.js");
-const { adminCommand } = await import("../src/commands/admin.js");
+import { nextSteps, playerReportLines } from "../src/commands/widget-status.js";
+import { adminCommand } from "../src/commands/admin.js";
 
 // Command payloads are validated by CommandBuilder as they are built, so importing the module is
 // half the check: a bad option name or an over-long description throws here instead of taking

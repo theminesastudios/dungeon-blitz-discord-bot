@@ -1,10 +1,10 @@
 import {
   CommandBuilder,
-} from "mini-interactions";
+} from "@minesa-org/mini-interaction";
 import type {
   AutocompleteContext,
   CommandInteraction,
-} from "mini-interactions";
+} from "@minesa-org/mini-interaction";
 import { handleMaintenance } from "./maintenance.js";
 import {
   handleAddCredits,
@@ -46,7 +46,6 @@ export const adminCommand = {
     .setName("admin")
     .setDescription("Staff tools for Dungeon Blitz")
     .setDefaultMemberPermissions(8n)
-    .setDMPermission(false)
     .addSubcommand((subcommand) =>
       subcommand
         .setName("profile")

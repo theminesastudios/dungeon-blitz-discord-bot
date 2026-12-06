@@ -257,17 +257,17 @@ export type SponsorPack = {
 };
 
 /**
- * Pack banners ship with the bot (`public/assets/packs/<id>.png`) and Cloudflare serves
- * them as static assets. Always use the production host: Discord's media proxy cannot
- * fetch a local or preview-only URL.
+ * Pack banners ship with the bot (`assets/packs/<id>.png`) and Vercel serves them as
+ * static files. Always the production host: a preview deployment sits behind Vercel's
+ * login wall, where Discord's media proxy cannot fetch the image.
  */
-const PRODUCTION_HOST = "dungeon-blitz-discord-bot.neoibrahim-gunes.workers.dev";
+const PRODUCTION_HOST = "discord-github-assistant-bot.vercel.app";
 
 function packImageUrl(packId: string): string {
 	const host =
-		process.env.PUBLIC_BASE_URL?.trim().replace(/^https?:\/\//, "").replace(/\/$/, "") ||
+		process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim().replace(/^https?:\/\//, "").replace(/\/$/, "") ||
 		PRODUCTION_HOST;
-	return `https://${host}/public/assets/packs/${packId}.png`;
+	return `https://${host}/assets/packs/${packId}.png`;
 }
 
 /** A pack reward together with the character that received it. */

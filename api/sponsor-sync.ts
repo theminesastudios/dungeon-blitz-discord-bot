@@ -2,7 +2,7 @@ import { refreshSponsorHistoryCaches } from "../src/utils/sponsorHistory.js";
 import { isRequestAuthorized, sendJson } from "../src/utils/requestAuth.js";
 
 /**
- * Half-hourly sponsor-source refresh (`wrangler.jsonc`). The refresh is global rather than
+ * Half-hourly sponsor-source refresh (`vercel.json`). The refresh is global rather than
  * per-player: one GitHub/Patreon snapshot is shared by every `/packs` balance check, which
  * keeps the sources well below their rate limits while new sponsorships appear within half
  * an hour. Manual callers must use the same cron/health secret; unauthorized requests only

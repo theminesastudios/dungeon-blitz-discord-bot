@@ -3,9 +3,9 @@ import {
 	ButtonBuilder,
 	ButtonStyle,
 	CommandBuilder,
-} from "mini-interactions";
+} from "@minesa-org/mini-interaction";
 import type { APIButtonComponent } from "discord-api-types/v10";
-import type { CommandInteraction } from "mini-interactions";
+import type { CommandInteraction } from "@minesa-org/mini-interaction";
 import { interactionDiscordId } from "../utils/discordInteractions.js";
 import { getGameAccountByDiscordId } from "../utils/gameAccount.js";
 import {

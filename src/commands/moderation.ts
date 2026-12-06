@@ -1,5 +1,5 @@
-import type { CommandInteraction } from "mini-interactions";
-import { waitUntil } from "../utils/background.js";
+import type { CommandInteraction } from "@minesa-org/mini-interaction";
+import { waitUntil } from "@vercel/functions";
 import {
   canManageGuild,
   interactionActorLabel,

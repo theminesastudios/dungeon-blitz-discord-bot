@@ -1,8 +1,8 @@
-import { MiniDatabase } from "mini-interactions/database";
 import {
+	MiniDatabase,
 	refreshAccessToken,
 	type OAuthTokens,
-} from "mini-interactions/oauth2";
+} from "@minesa-org/mini-interaction";
 import {
 	getDiscordGithubUsername,
 	getSponsorMatch,

@@ -7,8 +7,8 @@ import {
 	SeparatorSpacingSize,
 	TextDisplayBuilder,
 	ThumbnailBuilder,
-} from "mini-interactions";
-import type { MessageActionRowComponent } from "mini-interactions";
+} from "@minesa-org/mini-interaction";
+import type { MessageActionRowComponent } from "@minesa-org/mini-interaction";
 import type { APIButtonComponent, APISectionAccessoryComponent } from "discord-api-types/v10";
 import { MessageFlags } from "discord-api-types/v10";
 

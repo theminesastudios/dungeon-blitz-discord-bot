@@ -9,13 +9,13 @@ import {
 	InteractionFlags,
 	StringSelectMenuBuilder,
 	StringSelectMenuOptionBuilder,
-} from "mini-interactions";
+} from "@minesa-org/mini-interaction";
 import { MessageFlags } from "discord-api-types/v10";
-import type { MessageActionRowComponent } from "mini-interactions";
+import type { MessageActionRowComponent } from "@minesa-org/mini-interaction";
 import type {
 	CommandInteraction,
 	MessageComponentInteraction,
-} from "mini-interactions";
+} from "@minesa-org/mini-interaction";
 import {
 	SPONSOR_PACKS,
 	formatCreditAmount,
@@ -50,7 +50,7 @@ import {
 	type GameLogField,
 	type GameLogPayload,
 } from "../utils/gameLogChannel.js";
-import { waitUntil } from "../utils/background.js";
+import { waitUntil } from "@vercel/functions";
 import { formatSponsorHistory } from "../utils/sponsorHistory.js";
 import { buttonRow, COLORS, divider, text } from "../ui/containers.js";
 import { classComponentEmoji, componentEmoji, emoji, type EmojiName } from "../ui/emojis.js";

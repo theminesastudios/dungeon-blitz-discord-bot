@@ -1,5 +1,5 @@
-import { CommandBuilder, InteractionFlags } from "mini-interactions";
-import type { CommandInteraction } from "mini-interactions";
+import { CommandBuilder, InteractionFlags } from "@minesa-org/mini-interaction";
+import type { CommandInteraction } from "@minesa-org/mini-interaction";
 import { interactionDiscordId } from "../utils/discordInteractions.js";
 import { errorMessage, logInfo, logWarn } from "../utils/logger.js";
 import {

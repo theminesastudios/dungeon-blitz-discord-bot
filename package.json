@@ -1,16 +1,12 @@
 {
-	"name": "dungeon-blitz-discord-bot",
+	"name": "@minesa-org/mini-app",
 	"version": "1.5.0",
-	"description": "Discord integration bot and administrative bridge for Dungeon Blitz: R",
+	"description": "Mini-Interaction <3",
 	"main": "index.js",
 	"scripts": {
-		"mi-latest": "npm i mini-interactions@latest",
+		"mi-latest": "npm i @minesa-org/mini-interaction@latest",
 		"build": "tsx scripts/register.ts",
-		"deploy": "npm run register && wrangler deploy",
-		"deploy:dry-run": "wrangler deploy --dry-run",
-		"dev": "wrangler dev",
-		"typecheck": "tsc --noEmit",
-		"register": "tsx scripts/register.ts"
+		"production": "vercel --prod"
 	},
 	"keywords": [
 		"discord",
@@ -19,17 +15,17 @@
 		"http-interaction"
 	],
 	"author": "Neodevils",
-	"license": "MIT",
+	"license": "",
 	"type": "module",
 	"devDependencies": {
 		"@types/node": "^22.8.1",
 		"tsx": "^4.22.4",
-		"typescript": "^5.9.3",
-		"wrangler": "^4.171.0"
+		"typescript": "^5.9.3"
 	},
 	"dependencies": {
+		"@minesa-org/mini-interaction": "^0.9.0",
+		"@vercel/functions": "^1.6.0",
 		"dotenv": "^17.2.3",
-		"mini-interactions": "^0.17.0",
 		"mongodb": "^7.0.0"
 	}
 }

@@ -7,12 +7,12 @@ import {
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
-} from "mini-interactions";
+} from "@minesa-org/mini-interaction";
 import type {
   CommandInteraction,
   MessageComponentInteraction,
   ModalSubmitInteraction,
-} from "mini-interactions";
+} from "@minesa-org/mini-interaction";
 import {
   getGameAccountByDiscordId,
   getHomeUpgradeNotices,

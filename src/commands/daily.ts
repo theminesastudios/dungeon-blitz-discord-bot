@@ -1,5 +1,5 @@
-import { CommandBuilder } from "mini-interactions";
-import type { CommandInteraction } from "mini-interactions";
+import { CommandBuilder } from "@minesa-org/mini-interaction";
+import type { CommandInteraction } from "@minesa-org/mini-interaction";
 import { interactionDiscordId } from "../utils/discordInteractions.js";
 import { getGameAccountByDiscordId } from "../utils/gameAccount.js";
 import { dailyRewardForStreak, recordDailyClaim } from "../utils/dailyReward.js";

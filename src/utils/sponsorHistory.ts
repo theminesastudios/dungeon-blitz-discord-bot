@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { MiniDatabase } from "mini-interactions/database";
+import { MiniDatabase } from "@minesa-org/mini-interaction";
 
 /**
  * Donation history behind a player's Royal Sigils: every GitHub Sponsors payment (monthly and

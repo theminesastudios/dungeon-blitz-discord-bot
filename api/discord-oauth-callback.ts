@@ -1,7 +1,9 @@
-import { MiniDatabase } from "mini-interactions/database";
-import { getDiscordUser, getOAuthTokens } from "mini-interactions/oauth2";
-import { waitUntil } from "../src/utils/background.js";
-import { connectedPageHtml, failedPageHtml } from "../src/utils/oauthPages.js";
+import {
+	getOAuthTokens,
+	MiniDatabase,
+} from "@minesa-org/mini-interaction";
+import { waitUntil } from "@vercel/functions";
+import { mini } from "./interactions.js";
 import { updateDiscordMetadata } from "../src/utils/database.js";
 import { discordOAuthConfig } from "../src/utils/oauthConfig.js";
 import { renderGamePlayLink } from "../src/utils/gamePlay.js";
@@ -32,6 +34,7 @@ import {
 } from "../src/utils/discordConnections.js";
 
 const database = MiniDatabase.fromEnv();
+const failedPage = mini.failedOAuthPage("pages/failed.html");
 
 // Dungeon Blitz game logins reuse this registered redirect URI. The game
 // server signs its own state ("<base64url-json>.<base64url-hmac>") carrying a
@@ -401,50 +404,29 @@ async function handleAuthorizeOAuth(req: any, res: any) {
 	}
 }
 
-function getCookie(req: any, name: string): string {
-	const header = String(req?.headers?.cookie ?? "");
-	for (const entry of header.split(";")) {
-		const [key, ...value] = entry.trim().split("=");
-		if (key === name) return decodeURIComponent(value.join("="));
-	}
-	return "";
-}
+const linkedRolesHandler = mini.discordOAuthCallback({
+	templates: {
+		success: mini.connectedOAuthPage("pages/connected.html"),
+		missingCode: failedPage,
+		oauthError: failedPage,
+		invalidState: failedPage,
+		serverError: failedPage,
+	},
+	async onAuthorize({ user, tokens }: { user: any; tokens: any }) {
+		const scopes = String(tokens.scope ?? "")
+			.split(/\s+/)
+			.filter(Boolean);
+		const requiredScopes = ["role_connections.write"];
+		const missingScopes = requiredScopes.filter(
+			(scope) => !scopes.includes(scope)
+		);
 
-function sendPage(res: any, html: string, statusCode = 200): void {
-	res.statusCode = statusCode;
-	res.setHeader("content-type", "text/html; charset=utf-8");
-	res.setHeader("cache-control", "no-store");
-	res.end(html);
-}
-
-/** Linked-role verification callback. Unlike the game-account OAuth states above,
- * this flow uses mini-interactions' cookie-backed state because it starts at the
- * public verification page rather than inside a signed `/account` interaction. */
-async function handleLinkedRolesOAuth(req: any, res: any) {
-	const q = req?.query ?? {};
-	const state = typeof q.state === "string" ? q.state : "";
-	const cookieState = getCookie(req, "mini_oauth_state");
-
-	if (typeof q.error === "string" && q.error) {
-		sendPage(res, failedPageHtml, 400);
-		return;
-	}
-	if (typeof q.code !== "string" || !q.code) {
-		sendPage(res, failedPageHtml, 400);
-		return;
-	}
-	if (!state || !cookieState || state !== cookieState) {
-		sendPage(res, failedPageHtml, 400);
-		return;
-	}
-
-	try {
-		const tokens = await getOAuthTokens(q.code, discordOAuthConfig);
-		const user = await getDiscordUser(tokens.access_token);
-		const scopes = String(tokens.scope ?? "").split(/\s+/).filter(Boolean);
-		if (!scopes.includes("role_connections.write")) {
-			throw new Error("Missing required OAuth scope: role_connections.write");
+		if (missingScopes.length > 0) {
+			throw new Error(
+				`Missing required OAuth scopes: ${missingScopes.join(", ")}`
+			);
 		}
+
 		if (!scopes.includes("connections")) {
 			console.warn(
 				"[discord-oauth-callback] connections scope missing; GitHub link may not be available."
@@ -467,17 +449,11 @@ async function handleLinkedRolesOAuth(req: any, res: any) {
 			);
 		}
 
+		// Players who link through this page are also the ones most likely to hold the Game Stats
+		// scope, so refresh their widget profile too. It is a no-op without a linked game account.
 		publishGameStatsInBackground(user.id);
-		res.setHeader(
-			"Set-Cookie",
-			"mini_oauth_state=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
-		);
-		sendPage(res, connectedPageHtml);
-	} catch (error) {
-		console.error("[discord-oauth-callback] Linked-role OAuth failed:", error);
-		sendPage(res, failedPageHtml, 500);
-	}
-}
+	},
+});
 
 export default async function handler(req: any, res: any) {
 	const q = req?.query ?? {};
@@ -502,5 +478,5 @@ export default async function handler(req: any, res: any) {
 		return;
 	}
 
-	return handleLinkedRolesOAuth(req, res);
+	return linkedRolesHandler(req, res);
 }

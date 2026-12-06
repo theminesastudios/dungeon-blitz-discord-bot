@@ -5,8 +5,8 @@ import {
 	ModalBuilder,
 	TextInputBuilder,
 	TextInputStyle,
-} from "mini-interactions";
-import type { CommandInteraction, ModalSubmitInteraction } from "mini-interactions";
+} from "@minesa-org/mini-interaction";
+import type { CommandInteraction, ModalSubmitInteraction } from "@minesa-org/mini-interaction";
 import { interactionActorLabel, isAdministrator } from "../utils/discordInteractions.js";
 import { requestGameServerAdmin } from "../utils/gameMaintenance.js";
 import { errorMessage, logError } from "../utils/logger.js";

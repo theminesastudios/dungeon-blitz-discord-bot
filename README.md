@@ -12,19 +12,6 @@ Developer documentation follows.
 
 This Discord bot designed for the Dungeon Blitz: R—The Minesa Studios Discord server. It handles integrations with GitHub and game stuffs.
 
-## Cloudflare deployment
-
-The production host is a Cloudflare Worker (`src/worker.ts`) backed by `mini-interactions` and Workers Static Assets (`public/`). `wrangler.jsonc` carries the cron triggers previously defined in `vercel.json`: the daily game health check, the 03:00 UTC server restart, and the half-hourly sponsor refresh.
-
-```bash
-npm install
-npm run deploy:dry-run   # bundle check only
-npm run deploy           # registers Discord commands, then deploys the Worker
-npm run dev              # local Worker on Wrangler
-```
-
-Set the existing Discord/MongoDB/game secrets as Worker secrets. `PUBLIC_BASE_URL` must be the public Worker or custom-domain origin because Discord needs absolute OAuth redirect and pack-image URLs; add the matching `/api/discord-oauth-callback` URL in the Discord Developer Portal before cutting over. `npm run register` can be run by itself when only command registration changed.
-
 ## Commands
 
 The bot is public: a short player set (`/account`, `/player`, `/daily`, `/lobby`) is registered **globally**, so every guild the bot is added to offers it, while the shop, `/authorize`, `/feedback` and the staff commands stay on the community server (`DISCORD_GUILD_ID`) — an administrator of a foreign guild must not get `/admin ban`, `/server` or `/env` on our game. `npm run build` (run on every production deploy) overwrites both sets — see [Command registration](#command-registration).
@@ -38,7 +25,7 @@ Every reply is a Components V2 **container**; follow-up actions are buttons, sel
 - `/lobby guild [channel]` (administrator, every guild) links the in-game guild the caller *leads* to a Discord channel: members who play from the launcher talk in the channel as themselves through the guild's Discord lobby, and the channel's messages reach guild chat tagged `[Discord]` (the Guild Master's launcher finishes the link the first time it runs). The caller's linked account must have a character at guild rank 0 (Guild Master); officers and members cannot link. `none` unlinks, and running it with no channel shows the link in use. See [Linked guild chat](#linked-guild-chat).
 - `/lobby world [channel]` (administrator, every guild) moves the game's world (lobby) chat to a Discord channel: the game server links its Discord lobby to that channel (Discord "Linked Channels"), so players speak there as themselves through the game. Give a channel as `#channel-name`, `<#id>` or a raw id; `none` returns to the server's default channel, and running it with no channel shows the channel in use now. The reply only says the channel moved once the game server confirms the link. The game holds one lobby link at a time, so the last guild to move it wins. See [Linked lobby chat](#linked-lobby-chat).
 - `/authorize [connection]` sends owner-bound Discord OAuth links that connect a player's Discord account to the game's Discord surfaces: the Game Stats widget on their profile, the Social SDK's friends and rich presence, and its lobbies and chat. `connection` picks one; without it the reply offers a link for each, plus an "everything" link that authorizes them together. Links expire after 10 minutes and only the player who invoked the command can complete them.
-- `/packs` opens the pack shop with the player's current spendable Royal Sigil balance at the top: Sponsor (free, once, Sponsor role), Booster (free, once, for members who have boosted the community server for 7 days — the member's `premium_since` is always read on `DISCORD_GUILD_ID`, whatever guild `/packs` was run in), and the paid Supporter, Adventurer, Hero and Champions' packs. Each pack shows its banner from `public/assets/packs/<id>.png`, served from the production deployment, and what it hands out matches that banner, trove keys (`DragonKeys`) included; a pack promising several mounts or dyes never rolls the same one twice. The Booster claim is recorded in the `packClaims` collection rather than on the profile, so a booster needs no linked GitHub account. It writes each pack's rewards straight into the chosen character's save: credit is deducted (or the one-time Sponsor Pack claim recorded) before the rewards roll, and a purchase whose rewards cannot be written is refunded automatically. Every write is addressed by the `_id` of the save document the shop read the character from, and each reward is **confirmed by reading the character back out of the save** — a write MongoDB accepted but the save does not show is reported as failed (and refunded) instead of confirmed, so the shop can never charge for rewards nobody can find.
+- `/packs` opens the pack shop with the player's current spendable Royal Sigil balance at the top: Sponsor (free, once, Sponsor role), Booster (free, once, for members who have boosted the community server for 7 days — the member's `premium_since` is always read on `DISCORD_GUILD_ID`, whatever guild `/packs` was run in), and the paid Supporter, Adventurer, Hero and Champions' packs. Each pack shows its banner from `assets/packs/<id>.png`, served from the production deployment, and what it hands out matches that banner, trove keys (`DragonKeys`) included; a pack promising several mounts or dyes never rolls the same one twice. The Booster claim is recorded in the `packClaims` collection rather than on the profile, so a booster needs no linked GitHub account. It writes each pack's rewards straight into the chosen character's save: credit is deducted (or the one-time Sponsor Pack claim recorded) before the rewards roll, and a purchase whose rewards cannot be written is refunded automatically. Every write is addressed by the `_id` of the save document the shop read the character from, and each reward is **confirmed by reading the character back out of the save** — a write MongoDB accepted but the save does not show is reported as failed (and refunded) instead of confirmed, so the shop can never charge for rewards nobody can find.
 - `/feedback` opens a modal for either a bug report or a feature request and files it as a GitHub issue in the private tracker, recording the reporter as their Discord username and user ID and optionally linking screenshots they upload. Any member can use it in the server, one feedback item per 10 minutes; the confirmation is ephemeral and quotes the issue number rather than a link, because the tracker is private.
 - `/admin profile player` (administrator) shows a player's Discord and GitHub identity, sponsor state, shop credit and every live character's balances.
 - `/admin ban target duration [reason]` (administrator) bans a Discord member from the game for a limited time. `duration` is one of `1-hour`, `1-day`, `3-days`, `7-days`, `30-days` or `Permanent`; the bot resolves the member to their linked game user and asks the game server to enforce it, which also drops a live session.
@@ -137,7 +124,7 @@ How the bot reads the POST's answer:
 
 `409` and `502` are not retried: they need a person to fix the server or the channel, and the server
 rate-limits this route (10 changes per window). The interactions function is allowed 30 s
-inside the Worker request lifecycle so the 20 s wait for the server fits inside it.
+(`vercel.json`) so the 20 s wait for the server fits inside it.
 
 #### Can a channel be restricted to lobby players?
 
@@ -324,7 +311,7 @@ A refusal is `{ error, code }` with `code` one of `online` (the player must log 
 
 ### Emojis
 
-The class, discipline and currency icons are exported from the client SWFs with FFDec into `public/assets/emojis/` (`SOURCES.md` there records each symbol), then uploaded as application emojis:
+The class, discipline and currency icons are exported from the client SWFs with FFDec into `assets/emojis/` (`SOURCES.md` there records each symbol), then uploaded as application emojis:
 
 ```bash
 npx tsx scripts/sync-emojis.ts
@@ -344,7 +331,7 @@ Account OAuth state is HMAC-signed with `ACCOUNT_OAUTH_STATE_SECRET`, or with `D
 
 ## Game health monitoring
 
-The bot exposes an independent health check for the game host at `/api/game-health`. It resolves the game hostname, fetches a site page over **both HTTP and HTTPS**, inspects the TLS certificate on :443, and probes both game sockets (843 policy server, 8080 game protocol) **from Cloudflare's network** — a vantage point that catches DNS and routing outages that look perfectly healthy from the server itself. The 2026-09 outage, where the `dungeonblitzr` A record went missing during a DNS migration and nobody noticed for hours, is what this guards against; the HTTPS/TLS checks cover the 2026-09-20 addition of Caddy on 443 — a dead Caddy, a closed 443, or an unrenewed certificate all alert.
+The bot exposes an independent health check for the game host at `/api/game-health`. It resolves the game hostname, fetches a site page over **both HTTP and HTTPS**, inspects the TLS certificate on :443, and probes both game sockets (843 policy server, 8080 game protocol) **from Vercel's network** — a vantage point that catches DNS and routing outages that look perfectly healthy from the server itself. The 2026-09 outage, where the `dungeonblitzr` A record went missing during a DNS migration and nobody noticed for hours, is what this guards against; the HTTPS/TLS checks cover the 2026-09-20 addition of Caddy on 443 — a dead Caddy, a closed 443, or an unrenewed certificate all alert.
 
 Verdicts:
 
@@ -355,7 +342,7 @@ Verdicts:
 A summary JSON is returned to any caller; alerting is only evaluated for authenticated requests:
 
 - On a down/degraded verdict it sends one alert, repeats hourly (`GAME_HEALTH_REMINDER_MINUTES`), and sends one recovery message when the host is healthy again. Alert state is deduped in MongoDB (`game_health_state` collection).
-- The game server pings the endpoint every 5 minutes (`HEALTH_PING_URL`/`HEALTH_PING_SECRET` in the game server's `.env`), and a Cloudflare cron hits it daily as a VM-independent fallback. Requests authenticated with `HEALTH_CHECK_SECRET` (or `CRON_SECRET`, which the scheduled Worker supplies internally) arm alerting.
+- The game server pings the endpoint every 5 minutes (`HEALTH_PING_URL`/`HEALTH_PING_SECRET` in the game server's `.env`), and a Vercel cron hits it daily as a VM-independent fallback. Requests authenticated with `HEALTH_CHECK_SECRET` (or `CRON_SECRET`, which Vercel cron presents) arm alerting.
 
 To receive the alerts, set exactly one of these in the bot deployment:
 
@@ -393,8 +380,8 @@ is set (release it with `--release`, or `force`), `404` for a branch `origin` do
 
 ### Daily restart at 03:00 UTC
 
-`wrangler.jsonc` schedules `/api/server-maintenance` at `0 3 * * *`; the scheduled
-Worker invocation supplies `CRON_SECRET` internally. It asks the game server for exactly what `/server` asks for: the one-minute
+`vercel.json` schedules `GET /api/server-maintenance` at `0 3 * * *` (Vercel presents
+`CRON_SECRET`). It asks the game server for exactly what `/server` asks for: the one-minute
 warning every connected player sees in game, then a restart onto the branch that is already
 deployed. That is what keeps the running build from silently drifting behind the branch.
 
@@ -415,7 +402,8 @@ curl -s -H "Authorization: Bearer $CRON_SECRET" "https://<deployment>/api/server
 | `DAILY_RESTART_WARNING_SECONDS` | warning length (default 60) |
 | `?branch=`, `?seconds=`, `?dryRun=true`, `?force=yes` | steer a manual run |
 
-A cron can fire close to rather than exactly at 03:00, so the warning players see is the reliable part, not the wall-clock minute. Every run — scheduled,
+On the Hobby plan a cron fires somewhere inside its hour rather than exactly at 03:00, so the
+warning players see is the reliable part, not the wall-clock minute. Every run — scheduled,
 rehearsed or refused — is recorded in the operator log channel as `deploy-scheduled`,
 `deploy-cancelled` or `deploy-failed`, next to the `started` line the restart produces.
 
@@ -530,7 +518,7 @@ Clearing `not-enabled` is a Developer Portal step (agree to the Social SDK Terms
 
 - `DISCORD_APPLICATION_ID` (or `DISCORD_CLIENT_ID`) and `DISCORD_BOT_TOKEN` — required; the bot token needs no extra permission for this API.
 - `GAME_SERVER_BASE_URL` — the game server's public base URL (`http://dungeonblitzr.theminesa.studio`). Without it, no portrait URL is sent and the image field falls back.
-- `GAME_STATS_SYNC_SECRET` — shared secret for the sync endpoint. `CRON_SECRET` is accepted as a fallback and is supplied internally for scheduled Worker invocations.
+- `GAME_STATS_SYNC_SECRET` — shared secret for the sync endpoint. `CRON_SECRET` is accepted as a fallback, which is the variable Vercel Cron sends automatically.
 - `GAME_STATS_SEASON` — optional, sent as `season` for every player.
 
 ### Running the sync
@@ -552,7 +540,11 @@ curl -s -X POST https://<deployment>/api/game-stats/sync \
 
 Responses are JSON: a single-player call returns that player's `result` (`created`, `updated`, `dry-run`, `no-linked-account`, `no-characters`, `needs-authorization` or `error`), while a batch returns `attempted`, `stopReason` (`complete`, `limit` or `deadline`) and a per-player `results` list. `stopReason: "deadline"` means "call me again", not failure. A missing secret answers `503` rather than `401`, matching the game server's admin endpoints.
 
-Call it from a scheduler when profiles should stay current. To run it on Cloudflare, add the desired cron expression to `wrangler.jsonc` and map it in `scheduledRoutes` in `src/worker.ts`.
+Call it from a scheduler when profiles should stay current, for example Vercel Cron in `vercel.json` (Hobby plans only allow one run per day; Pro allows tighter schedules):
+
+```json
+{ "crons": [{ "path": "/api/game-stats/sync?limit=100", "schedule": "*/15 * * * *" }] }
+```
 
 The sync also records its outcome on the account document as `gameStats.syncedAt`, `gameStats.state`, `gameStats.providerIssuedUserId` and `gameStats.error`, so "who is up to date" is answerable from MongoDB.
 
