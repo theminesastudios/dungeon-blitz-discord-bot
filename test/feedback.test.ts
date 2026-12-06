@@ -14,6 +14,8 @@ import {
 import {
 	buildFeedbackModal,
 	describeFailure,
+	feedbackCommand,
+	feedbackModal,
 	formatCooldownRemaining,
 	resolveUploadedAttachments,
 	uploadsAllowed,
@@ -371,6 +373,76 @@ assert.match(validateFeedbackInput({ type: "bug", title: "    ", description: "L
 assert.match(validateFeedbackInput({ type: "bug", title: "Real title", description: "          " }) ?? "", /describe/i);
 
 /* ------------------------------------------------------------------
+ * interaction response timing
+ *
+ * Discord gives the first interaction response three seconds. Both response
+ * paths therefore have to commit synchronously; a database or GitHub await in
+ * front of them makes the command look dead even when the work later succeeds.
+ * ------------------------------------------------------------------ */
+
+{
+	let modalShown = false;
+	const pending = feedbackCommand.handler({
+		member: { user: { id: "42", username: "hansklein" } },
+		showModal: () => {
+			modalShown = true;
+			return { type: 9 };
+		},
+		reply: () => {
+			throw new Error("the command must open its modal, not reply");
+		},
+	} as any);
+	assert.equal(modalShown, true, "the slash command opens its modal before any await");
+	await pending;
+}
+
+{
+	let deferred = false;
+	let replied = false;
+	let edited = false;
+	const previousGameMongo = process.env.GAME_MONGODB_URI;
+	const previousMongo = process.env.MONGODB_URI;
+	delete process.env.GITHUB_APP_ID;
+	delete process.env.GITHUB_APP_INSTALLATION_ID;
+	delete process.env.GITHUB_APP_PRIVATE_KEY;
+	delete process.env.GAME_MONGODB_URI;
+	delete process.env.MONGODB_URI;
+
+	const pending = feedbackModal.handler({
+		member: { user: { id: "42", username: "hansklein" } },
+		data: { resolved: {} },
+		getRadioGroupValue: () => "bug",
+		getTextFieldValue: (customId: string) => {
+			if (customId.endsWith("title")) return "A valid title";
+			if (customId.endsWith("description")) return "A valid description.";
+			return "";
+		},
+		getFileUploadValues: () => [],
+		reply: () => {
+			replied = true;
+			return Promise.resolve({});
+		},
+		deferReply: () => {
+			deferred = true;
+			return { type: 5 };
+		},
+		editReply: () => {
+			edited = true;
+			return Promise.resolve({});
+		},
+	} as any);
+	assert.equal(deferred, true, "the modal submit defers before its first await");
+	assert.equal(replied, false, "a valid submit does not use a direct slow reply");
+	await pending;
+	assert.equal(edited, true, "the deferred submit finishes through editReply");
+
+	if (previousGameMongo === undefined) delete process.env.GAME_MONGODB_URI;
+	else process.env.GAME_MONGODB_URI = previousGameMongo;
+	if (previousMongo === undefined) delete process.env.MONGODB_URI;
+	else process.env.MONGODB_URI = previousMongo;
+}
+
+/* ------------------------------------------------------------------
  * formatCooldownRemaining
  * ------------------------------------------------------------------ */
 
@@ -579,6 +651,15 @@ assert.equal(getAppConfig().privateKey, null, "private key is unset");
 		"Bearer ghs_installation_token",
 		"the private key never leaves the process",
 	);
+	// Cloudflare Workers sends no default User-Agent, and GitHub rejects those API
+	// calls outright; every feedback request must carry one explicitly.
+	for (const call of calls) {
+		assert.equal(
+			(call.init?.headers as Record<string, string>)["User-Agent"],
+			"dungeon-blitz-discord-bot",
+			`${call.url} carries an explicit User-Agent`,
+		);
+	}
 	const issuePayload = JSON.parse(String(issueCall!.init?.body)) as { type?: string; labels?: string[] };
 	assert.equal(issuePayload.type, "Bug", "a bug report is filed with GitHub's Bug issue type");
 	assert.deepEqual(issuePayload.labels, ["from-discord"], "Discord provenance stays a label");

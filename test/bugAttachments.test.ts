@@ -40,7 +40,7 @@ const CDN_VIDEO = "https://cdn.discordapp.com/ephemeral-attachments/1/2/clip.mp4
 const CDN_IMAGE = "https://cdn.discordapp.com/ephemeral-attachments/1/3/shot.png?ex=1&is=2&hm=3";
 const CDN_HUGE = "https://cdn.discordapp.com/ephemeral-attachments/1/4/huge.mp4?ex=1&is=2&hm=3";
 
-type Call = { method: string; url: string; body: any };
+type Call = { method: string; url: string; body: any; headers: Record<string, string> };
 
 function stub(options: { branchExists: boolean; blobStatus?: number; raceOnce?: boolean }) {
 	const calls: Call[] = [];
@@ -49,7 +49,7 @@ function stub(options: { branchExists: boolean; blobStatus?: number; raceOnce?: 
 		const url = String(input);
 		const method = init?.method ?? "GET";
 		const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-		calls.push({ method, url, body });
+		calls.push({ method, url, body, headers: (init?.headers ?? {}) as Record<string, string> });
 
 		if (url === CDN_VIDEO) return new Response(Buffer.from("video-bytes"));
 		if (url === CDN_IMAGE) return new Response(Buffer.from("png-bytes"));
@@ -116,6 +116,9 @@ const uploads = [
 	const blob = calls.find((c) => c.url.endsWith("/git/blobs"))!;
 	assert.equal(blob.body.encoding, "base64");
 	assert.equal(Buffer.from(blob.body.content, "base64").toString(), "video-bytes");
+	for (const call of calls.filter((c) => c.url.startsWith("https://api.github.com/"))) {
+		assert.equal(call.headers["User-Agent"], "dungeon-blitz-discord-bot", `${call.url} carries an explicit User-Agent`);
+	}
 
 	const commit = calls.find((c) => c.method === "POST" && c.url.endsWith("/git/commits"))!;
 	assert.deepEqual(commit.body.parents, [], "a new branch is an orphan, carrying none of the repo's code");
