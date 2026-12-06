@@ -267,7 +267,7 @@ function packImageUrl(packId: string): string {
 	const host =
 		process.env.PUBLIC_BASE_URL?.trim().replace(/^https?:\/\//, "").replace(/\/$/, "") ||
 		PRODUCTION_HOST;
-	return `https://${host}/public/assets/packs/${packId}.png`;
+	return `https://${host}/assets/packs/${packId}.png`;
 }
 
 /** A pack reward together with the character that received it. */
