@@ -14,6 +14,8 @@ type LegacyHandler = (req: any, res: any) => unknown | Promise<unknown>;
 type WorkerEnv = Record<string, string | undefined>;
 type WorkerContext = { waitUntil: (promise: Promise<unknown>) => void };
 
+const MAX_LEGACY_BODY_BYTES = 64 * 1024;
+
 const legacyRoutes: Record<string, LegacyHandler> = {
 	"/": indexHandler,
 	"/api/index": indexHandler,
@@ -54,12 +56,31 @@ function requestHeaders(headers: Headers): Record<string, string> {
  * Small Vercel-style request/response shim. Keeping the operational endpoints in
  * their tested shape avoids rewriting every handler only to satisfy the host API.
  */
+async function readLimitedBody(request: Request): Promise<Buffer | null> {
+	const reader = request.body?.getReader();
+	if (!reader) return Buffer.alloc(0);
+	const chunks: Buffer[] = [];
+	let total = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		total += value.byteLength;
+		if (total > MAX_LEGACY_BODY_BYTES) return null;
+		chunks.push(Buffer.from(value));
+	}
+	return Buffer.concat(chunks);
+}
+
 async function callLegacyHandler(
 	handler: LegacyHandler,
 	request: Request,
 ): Promise<Response> {
 	const url = new URL(request.url);
-	const rawBody = Buffer.from(await request.arrayBuffer());
+	const limitedBody = await readLimitedBody(request);
+	if (limitedBody === null) {
+		return Response.json({ ok: false, error: "Body too large." }, { status: 413 });
+	}
+	const rawBody = limitedBody;
 	const textBody = rawBody.toString("utf8");
 	let parsedBody: unknown = textBody;
 	if ((request.headers.get("content-type") ?? "").includes("application/json") && textBody) {
