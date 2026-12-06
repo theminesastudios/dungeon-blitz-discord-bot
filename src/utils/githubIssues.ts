@@ -41,7 +41,6 @@ const REPORT_HISTORY_LIMIT = 10;
 
 /** Mirrors the driver's own timeouts: a dead database must fail fast. */
 const MONGO_SERVER_SELECTION_TIMEOUT_MS = 5_000;
-const MONGO_SOCKET_TIMEOUT_MS = 8_000;
 
 export type FeedbackType = "bug" | "feature";
 
@@ -516,7 +515,6 @@ async function getClient(): Promise<MongoClient> {
 		ignoreUndefined: true,
 		serverSelectionTimeoutMS: MONGO_SERVER_SELECTION_TIMEOUT_MS,
 		connectTimeoutMS: MONGO_SERVER_SELECTION_TIMEOUT_MS,
-		socketTimeoutMS: MONGO_SOCKET_TIMEOUT_MS,
 	});
 }
 

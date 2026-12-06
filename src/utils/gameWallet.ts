@@ -170,7 +170,6 @@ export type PlayerProfile = {
 
 /** Kept well inside the interaction function's time budget so a stalled DB surfaces as an error. */
 const MONGO_SERVER_SELECTION_TIMEOUT_MS = 5_000;
-const MONGO_SOCKET_TIMEOUT_MS = 8_000;
 
 /** Discord caps autocomplete and select menus at 25 entries. */
 const PICKER_LIMIT = 25;
@@ -337,7 +336,6 @@ async function getClient(): Promise<MongoClient> {
 		ignoreUndefined: true,
 		serverSelectionTimeoutMS: MONGO_SERVER_SELECTION_TIMEOUT_MS,
 		connectTimeoutMS: MONGO_SERVER_SELECTION_TIMEOUT_MS,
-		socketTimeoutMS: MONGO_SOCKET_TIMEOUT_MS,
 	});
 }
 

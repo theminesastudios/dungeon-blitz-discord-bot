@@ -6,14 +6,14 @@ const fallbackClients = new Map<string, Promise<MongoClient>>();
 /**
  * Mongo clients are request-scoped on Workers: sockets opened for one request
  * cannot be reused by another. Outside that context (tests/scripts) the small
- * process-level cache preserves the previous serverless behavior.
+ * process-level cache preserves the previous serverless behavior. Do not pass
+ * socketTimeoutMS: Mongo wire responses time out under workerd when it is set.
  */
 export async function getWorkerMongoClient(
 	uri: string,
 	options: MongoClientOptions = { ignoreUndefined: true },
 ): Promise<MongoClient> {
-	const key = `${uri}
-${JSON.stringify(options)}`;
+	const key = `${uri}\n${JSON.stringify(options)}`;
 	const context = getBackgroundContext();
 	const cache = context?.requestResources ?? fallbackClients;
 	const existing = cache.get(key) as Promise<MongoClient> | undefined;

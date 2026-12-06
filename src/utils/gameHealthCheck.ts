@@ -637,7 +637,7 @@ export async function maybeAlertOnGameHealth(
 }
 
 /**
- * MongoDB-backed dedupe store, cached per serverless instance. Returns null
+ * MongoDB-backed dedupe store, scoped to the current Worker request. Returns null
  * when Mongo is unavailable so alerting still happens (unduplicated) rather
  * than being silenced by a state-store outage.
  */

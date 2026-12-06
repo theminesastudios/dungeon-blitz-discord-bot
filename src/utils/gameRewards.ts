@@ -143,7 +143,6 @@ async function resolveSaveDocument(
 
 /** Kept well inside the interaction function's time budget so a stalled DB surfaces as an error. */
 const MONGO_SERVER_SELECTION_TIMEOUT_MS = 5_000;
-const MONGO_SOCKET_TIMEOUT_MS = 8_000;
 
 function normalizeAmount(value: unknown): number {
 	const amount = Number(value ?? 0);
@@ -161,7 +160,6 @@ async function getClient(): Promise<MongoClient> {
 		ignoreUndefined: true,
 		serverSelectionTimeoutMS: MONGO_SERVER_SELECTION_TIMEOUT_MS,
 		connectTimeoutMS: MONGO_SERVER_SELECTION_TIMEOUT_MS,
-		socketTimeoutMS: MONGO_SOCKET_TIMEOUT_MS,
 	});
 }
 

@@ -55,7 +55,6 @@ async function getDailyCollection(): Promise<DailyCollection> {
 		ignoreUndefined: true,
 		serverSelectionTimeoutMS: 5_000,
 		connectTimeoutMS: 5_000,
-		socketTimeoutMS: 10_000,
 	}))
 		.db(process.env.PROFILE_MONGODB_DB_NAME?.trim() || "minidb")
 		.collection<DailyClaimDocument>("dailyClaims");
