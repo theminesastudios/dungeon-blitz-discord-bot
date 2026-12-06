@@ -253,18 +253,9 @@ export function buildFeedbackModal() {
  * ------------------------------------------------------------------ */
 
 async function handleFeedback(interaction: CommandInteraction) {
-	const discordId = interactionDiscordId(interaction);
-
-	// Checked up front so someone on cooldown is told before filling in the form. The
-	// submit handler re-checks, because a modal can sit open past the cooldown.
-	const remaining = await getReportCooldownRemainingMs(discordId);
-	if (remaining > 0) {
-		return interaction.reply({
-			content: `You can send more feedback in ${formatCooldownRemaining(remaining)}. If you need to add something, reply to the confirmation you already got instead.`,
-			flags: EPHEMERAL,
-		});
-	}
-
+	// The modal must be the first response, so it cannot wait for MongoDB: a slow
+	// cooldown lookup would otherwise spend Discord's three-second interaction budget
+	// before the form even opens. Submission still enforces the cooldown.
 	return interaction.showModal(buildFeedbackModal());
 }
 
@@ -294,18 +285,18 @@ async function handleFeedbackSubmit(interaction: ModalSubmitInteraction) {
 		});
 	}
 
+	// Acknowledge before the first await: mini-interactions can only use its
+	// deferred/background path when this is captured synchronously, and Discord's
+	// initial-response budget is three seconds.
+	interaction.deferReply({ flags: EPHEMERAL });
+
 	// Authoritative cooldown check: the form may have been open for a long time.
 	const remaining = await getReportCooldownRemainingMs(discordId);
 	if (remaining > 0) {
-		return interaction.reply({
+		return interaction.editReply({
 			content: `You can send more feedback in ${formatCooldownRemaining(remaining)}.`,
-			flags: EPHEMERAL,
 		});
 	}
-
-	// Acknowledge before any network call so a slow GitHub can never blow the
-	// 3-second window and leave the player on an endless "thinking…".
-	interaction.deferReply({ flags: EPHEMERAL });
 
 	const username = interactionUsername(interaction);
 
