@@ -1,8 +1,8 @@
 import {
 	CommandBuilder,
 	CommandContext,
-} from "@minesa-org/mini-interaction";
-import type { CommandInteraction } from "@minesa-org/mini-interaction";
+} from "mini-interactions";
+import type { CommandInteraction } from "mini-interactions";
 import { handleGuildChat } from "./guild-chat.js";
 import { handleLobbyChat } from "./lobby-chat.js";
 

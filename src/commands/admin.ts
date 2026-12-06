@@ -1,10 +1,10 @@
 import {
   CommandBuilder,
-} from "@minesa-org/mini-interaction";
+} from "mini-interactions";
 import type {
   AutocompleteContext,
   CommandInteraction,
-} from "@minesa-org/mini-interaction";
+} from "mini-interactions";
 import { handleMaintenance } from "./maintenance.js";
 import {
   handleAddCredits,
