@@ -167,7 +167,11 @@ function isDeferredResponse(response: unknown): boolean {
   );
 }
 
-export const bot = createBot();
+export const bot = createBot({
+  // workerd's native fetch throws Illegal invocation when mini-interactions calls
+  // its stored reference as a DiscordRestClient method; the closure discards that receiver.
+  fetchImplementation: (input, init) => fetch(input, init),
+});
 
 bot.use(async (interaction, _ctx, next) => {
   const elapsed = startTimer();

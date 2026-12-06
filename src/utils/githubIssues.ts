@@ -41,6 +41,9 @@ const REPORT_HISTORY_LIMIT = 10;
 
 /** Mirrors the driver's own timeouts: a dead database must fail fast. */
 const MONGO_SERVER_SELECTION_TIMEOUT_MS = 5_000;
+// workerd can leave a wire response unread without rejecting it; bound each
+// operation because socketTimeoutMS itself breaks MongoDB there.
+const MONGO_OPERATION_TIMEOUT_MS = 5_000;
 
 export type FeedbackType = "bug" | "feature";
 
@@ -540,7 +543,10 @@ export async function getReportCooldownRemainingMs(discordId: string): Promise<n
 		const reports = await getReportsCollection();
 		const document = await reports.findOne(
 			{ _id: normalized },
-			{ projection: { lastReportAtMs: 1 } },
+			{
+				projection: { lastReportAtMs: 1 },
+				timeoutMS: MONGO_OPERATION_TIMEOUT_MS,
+			},
 		);
 		const lastReportAtMs = Number(document?.lastReportAtMs ?? 0);
 		if (!Number.isFinite(lastReportAtMs) || lastReportAtMs <= 0) return 0;
@@ -576,7 +582,7 @@ export async function recordFeedback(
 					reports: { $each: [{ ...report, atMs }], $slice: -REPORT_HISTORY_LIMIT },
 				},
 			},
-			{ upsert: true },
+			{ upsert: true, timeoutMS: MONGO_OPERATION_TIMEOUT_MS },
 		);
 	} catch (error) {
 		// The issue is already filed, so a bookkeeping failure is not worth surfacing
