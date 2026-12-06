@@ -5,13 +5,13 @@ import {
   ContainerBuilder,
   StringSelectMenuBuilder,
   StringSelectMenuOptionBuilder,
-} from "@minesa-org/mini-interaction";
+} from "mini-interactions";
 import type {
   AutocompleteContext,
   CommandInteraction,
   MessageActionRowComponent,
   MessageComponentInteraction,
-} from "@minesa-org/mini-interaction";
+} from "mini-interactions";
 import {
   buildPortraitUrl,
   getAccountActivity,

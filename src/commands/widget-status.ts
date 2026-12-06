@@ -1,7 +1,7 @@
 import type {
 	AutocompleteContext,
 	CommandInteraction,
-} from "@minesa-org/mini-interaction";
+} from "mini-interactions";
 import { getPlayerProfile, searchPlayers } from "../utils/gameWallet.js";
 import { getGameAccountByDiscordId } from "../utils/gameAccount.js";
 import { isAdministrator, interactionDiscordId } from "../utils/discordInteractions.js";

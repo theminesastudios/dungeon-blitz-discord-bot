@@ -1,4 +1,4 @@
-import { MiniDatabase } from "@minesa-org/mini-interaction";
+import { MiniDatabase } from "mini-interactions/database";
 
 const DEFAULT_TARGETS = ["theminesastudios"];
 const MANUAL_PAST_SPONSORS = [

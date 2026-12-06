@@ -3,7 +3,7 @@ import { EMOJI_IDS } from "./emojiIds.js";
 
 /**
  * Game icons uploaded as application emojis: `scripts/sync-emojis.ts` uploads the PNGs in
- * `assets/emojis/` and writes `emojiIds.ts`. The bot uses no unicode emojis: an icon that has
+ * `public/assets/emojis/` and writes `emojiIds.ts`. The bot uses no unicode emojis: an icon that has
  * not been uploaded yet renders as nothing.
  */
 const EMOJI_NAMES = [

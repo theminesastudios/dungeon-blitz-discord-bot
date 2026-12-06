@@ -1,4 +1,4 @@
-const FALLBACK_REDIRECT_HOST = "discord-github-assistant-bot.vercel.app";
+const FALLBACK_REDIRECT_HOST = "dungeon-blitz-discord-bot.neoibrahim-gunes.workers.dev";
 const CALLBACK_PATH = "/api/discord-oauth-callback";
 
 function cleanEnvValue(value: string | undefined): string {
@@ -13,7 +13,7 @@ function cleanEnvValue(value: string | undefined): string {
 	return trimmed;
 }
 
-function normalizeVercelHost(value: string): string {
+function normalizePublicHost(value: string): string {
 	return value
 		.trim()
 		.replace(/^https?:\/\//i, "")
@@ -21,18 +21,13 @@ function normalizeVercelHost(value: string): string {
 }
 
 function buildRedirectUriFromHost(host: string): string {
-	return `https://${normalizeVercelHost(host)}${CALLBACK_PATH}`;
+	return `https://${normalizePublicHost(host)}${CALLBACK_PATH}`;
 }
 
 function getDefaultRedirectUri(): string {
-	const productionHost = cleanEnvValue(process.env.VERCEL_PROJECT_PRODUCTION_URL);
-	if (productionHost) {
-		return buildRedirectUriFromHost(productionHost);
-	}
-
-	const deploymentHost = cleanEnvValue(process.env.VERCEL_URL);
-	if (deploymentHost) {
-		return buildRedirectUriFromHost(deploymentHost);
+	const publicBaseUrl = cleanEnvValue(process.env.PUBLIC_BASE_URL);
+	if (publicBaseUrl) {
+		return buildRedirectUriFromHost(publicBaseUrl);
 	}
 
 	return buildRedirectUriFromHost(FALLBACK_REDIRECT_HOST);
@@ -68,7 +63,7 @@ function resolveRedirectUri(): string {
 	const source =
 		configuredRedirectUri && !configuredRedirectUri.includes("localhost")
 			? "configured"
-			: "Vercel-derived fallback";
+			: "Cloudflare-derived fallback";
 	const redirectUri =
 		source === "configured" ? configuredRedirectUri : getDefaultRedirectUri();
 
@@ -116,7 +111,7 @@ function createDiscordOAuthConfig() {
 }
 
 /**
- * MiniInteraction 0.3.x still resolves parts of its OAuth configuration from
+ * Discord OAuth helpers resolve parts of their configuration from
  * process.env. Synchronize the normalized values so the authorization page and
  * token exchange always use the same client ID, secret, and redirect URI.
  */
