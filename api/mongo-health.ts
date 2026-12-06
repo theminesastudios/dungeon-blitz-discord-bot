@@ -50,7 +50,7 @@ export default async function handler(req: any, res: any) {
 				process.env.MONGODB_DB_NAME?.trim() ||
 				"minidb",
 		);
-		await db.command({ ping: 1 });
+		await db.command({ ping: 1 }, { signal: AbortSignal.timeout(5_000) });
 		sendJson(res, 200, { ok: true, latencyMs: Date.now() - started });
 	} catch {
 		sendJson(res, 503, { ok: false, error: "MongoDB ping failed." });
