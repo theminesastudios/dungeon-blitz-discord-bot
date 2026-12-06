@@ -579,6 +579,15 @@ assert.equal(getAppConfig().privateKey, null, "private key is unset");
 		"Bearer ghs_installation_token",
 		"the private key never leaves the process",
 	);
+	// Cloudflare Workers sends no default User-Agent, and GitHub rejects those API
+	// calls outright; every feedback request must carry one explicitly.
+	for (const call of calls) {
+		assert.equal(
+			(call.init?.headers as Record<string, string>)["User-Agent"],
+			"dungeon-blitz-discord-bot",
+			`${call.url} carries an explicit User-Agent`,
+		);
+	}
 	const issuePayload = JSON.parse(String(issueCall!.init?.body)) as { type?: string; labels?: string[] };
 	assert.equal(issuePayload.type, "Bug", "a bug report is filed with GitHub's Bug issue type");
 	assert.deepEqual(issuePayload.labels, ["from-discord"], "Discord provenance stays a label");
