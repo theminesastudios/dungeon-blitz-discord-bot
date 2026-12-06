@@ -1,5 +1,5 @@
 /**
- * Uploads the game icons in `assets/emojis/*.png` as this application's emojis and writes
+ * Uploads the game icons in `public/assets/emojis/*.png` as this application's emojis and writes
  * their ids to `src/ui/emojiIds.ts`, which `src/ui/emojis.ts` renders from.
  *
  *   npx tsx scripts/sync-emojis.ts            # upload what is missing, rewrite emojiIds.ts
@@ -8,7 +8,7 @@
  * Needs DISCORD_APPLICATION_ID and DISCORD_BOT_TOKEN (read from .env / the shell). An emoji
  * that already exists under the same name is kept, not re-uploaded: replace one by deleting
  * it in the Developer Portal first. The PNGs are exported from the client SWFs with FFDec —
- * `assets/emojis/SOURCES.md` records which symbol each one came from.
+ * `public/assets/emojis/SOURCES.md` records which symbol each one came from.
  */
 import dotenv from "dotenv";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -24,7 +24,7 @@ if (!applicationId || !token) {
 }
 const dryRun = process.argv.includes("--dry-run");
 
-const assetsDir = fileURLToPath(new URL("../assets/emojis/", import.meta.url));
+const assetsDir = fileURLToPath(new URL("../public/assets/emojis/", import.meta.url));
 const target = fileURLToPath(new URL("../src/ui/emojiIds.ts", import.meta.url));
 const api = `https://discord.com/api/v10/applications/${applicationId}/emojis`;
 const headers = { Authorization: `Bot ${token}`, "Content-Type": "application/json" };

@@ -1,0 +1,16 @@
+{
+	"name": "dungeon-blitz-discord-bot",
+	"main": "src/worker.ts",
+	"compatibility_date": "2026-12-06",
+	"workers_dev": true,
+	"vars": {
+		"PUBLIC_BASE_URL": "https://dungeon-blitz-discord-bot.neoibrahim-gunes.workers.dev"
+	},
+	"assets": {
+		"directory": "./public",
+		"binding": "ASSETS"
+	},
+	"triggers": {
+		"crons": ["0 12 * * *", "0 3 * * *", "*/30 * * * *"]
+	}
+}
