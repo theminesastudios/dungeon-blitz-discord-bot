@@ -1,5 +1,6 @@
 import { createSign } from "node:crypto";
 import { MongoClient, type Collection } from "mongodb";
+import { getWorkerMongoClient } from "./workerMongo.js";
 import { errorMessage, logError, logWarn } from "./logger.js";
 
 /**
@@ -507,27 +508,16 @@ type RawFeedbackDocument = {
 	reports?: FeedbackReportEntry[];
 };
 
-let clientPromise: Promise<MongoClient> | null = null;
 
 async function getClient(): Promise<MongoClient> {
-	if (clientPromise) return clientPromise;
 	const uri = process.env.GAME_MONGODB_URI?.trim() || process.env.MONGODB_URI?.trim();
 	if (!uri) throw new Error("GAME_MONGODB_URI or MONGODB_URI is required");
-
-	clientPromise = (async () => {
-		const client = new MongoClient(uri, {
-			ignoreUndefined: true,
-			serverSelectionTimeoutMS: MONGO_SERVER_SELECTION_TIMEOUT_MS,
-			connectTimeoutMS: MONGO_SERVER_SELECTION_TIMEOUT_MS,
-			socketTimeoutMS: MONGO_SOCKET_TIMEOUT_MS,
-		});
-		await client.connect();
-		return client;
-	})().catch((error) => {
-		clientPromise = null;
-		throw error;
+	return getWorkerMongoClient(uri, {
+		ignoreUndefined: true,
+		serverSelectionTimeoutMS: MONGO_SERVER_SELECTION_TIMEOUT_MS,
+		connectTimeoutMS: MONGO_SERVER_SELECTION_TIMEOUT_MS,
+		socketTimeoutMS: MONGO_SOCKET_TIMEOUT_MS,
 	});
-	return clientPromise;
 }
 
 async function getReportsCollection(): Promise<Collection<RawFeedbackDocument>> {

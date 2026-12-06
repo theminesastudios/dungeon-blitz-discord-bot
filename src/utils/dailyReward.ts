@@ -1,4 +1,5 @@
 import { MongoClient, type Collection } from "mongodb";
+import { getWorkerMongoClient } from "./workerMongo.js";
 
 /**
  * `/daily`: claimable once every 24 hours, paid in Royal Sigils, growing with the streak.
@@ -40,7 +41,6 @@ export function nextDailyStreak(state: DailyClaimDocument | null, nowMs: number)
 type DailyCollection = Pick<Collection<DailyClaimDocument>, "findOne" | "insertOne" | "updateOne" | "deleteOne">;
 
 let collectionOverride: DailyCollection | null = null;
-let clientPromise: Promise<MongoClient> | null = null;
 
 /** Tests swap in an in-memory collection; `null` restores MongoDB. */
 export function setDailyCollectionForTests(collection: unknown): void {
@@ -49,22 +49,14 @@ export function setDailyCollectionForTests(collection: unknown): void {
 
 async function getDailyCollection(): Promise<DailyCollection> {
 	if (collectionOverride) return collectionOverride;
-	if (!clientPromise) {
-		const uri = process.env.GAME_MONGODB_URI?.trim() || process.env.MONGODB_URI?.trim();
-		if (!uri) throw new Error("GAME_MONGODB_URI or MONGODB_URI is required");
-		clientPromise = new MongoClient(uri, {
-			ignoreUndefined: true,
-			serverSelectionTimeoutMS: 5_000,
-			connectTimeoutMS: 5_000,
-			socketTimeoutMS: 10_000,
-		})
-			.connect()
-			.catch((error) => {
-				clientPromise = null;
-				throw error;
-			});
-	}
-	return (await clientPromise)
+	const uri = process.env.GAME_MONGODB_URI?.trim() || process.env.MONGODB_URI?.trim();
+	if (!uri) throw new Error("GAME_MONGODB_URI or MONGODB_URI is required");
+	return (await getWorkerMongoClient(uri, {
+		ignoreUndefined: true,
+		serverSelectionTimeoutMS: 5_000,
+		connectTimeoutMS: 5_000,
+		socketTimeoutMS: 10_000,
+	}))
 		.db(process.env.PROFILE_MONGODB_DB_NAME?.trim() || "minidb")
 		.collection<DailyClaimDocument>("dailyClaims");
 }
