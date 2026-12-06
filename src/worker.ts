@@ -5,6 +5,7 @@ import discordOAuthCallbackHandler from "../api/discord-oauth-callback.js";
 import discordLinkCallbackHandler from "../api/discord/link/callback.js";
 import gameHealthHandler from "../api/game-health.js";
 import gameLogHandler from "../api/game-log.js";
+import mongoHealthHandler from "../api/mongo-health.js";
 import gameStatsSyncHandler from "../api/game-stats/sync.js";
 import githubSponsorsHandler from "../api/github-sponsors.js";
 import serverMaintenanceHandler from "../api/server-maintenance.js";
@@ -24,6 +25,7 @@ const legacyRoutes: Record<string, LegacyHandler> = {
 	"/api/discord/link/callback": discordLinkCallbackHandler,
 	"/api/game-health": gameHealthHandler,
 	"/api/game-log": gameLogHandler,
+	"/api/mongo-health": mongoHealthHandler,
 	"/api/game-stats/sync": gameStatsSyncHandler,
 	"/api/github-sponsors": githubSponsorsHandler,
 	"/api/server-maintenance": serverMaintenanceHandler,
