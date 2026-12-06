@@ -37,8 +37,7 @@ for (const [name, value] of [
 	["DISCORD_APPLICATION_ID", applicationId],
 ] as const) {
 	if (!value) {
-		console.log(`⚠️ ${name} not found. Skipping command registration.`);
-		process.exit(0);
+		throw new Error(`${name} is required for Discord command registration.`);
 	}
 }
 if (!guildId) {
