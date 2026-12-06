@@ -1,7 +1,7 @@
 import dotenv from "dotenv";
 // Locally, the full set (including DISCORD_GUILD_ID) is in .env.production.local
-// (`vercel env pull`); the first file that sets a variable wins. On Vercel neither
-// file exists and the project's environment is used as-is.
+// (the same file Wrangler uses locally); the first file that sets a variable wins. In a deployed
+// Worker neither file exists and the configured environment is used as-is.
 dotenv.config({ path: [".env.production.local", ".env"] });
 
 /**

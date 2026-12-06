@@ -1,5 +1,5 @@
-import type { AutocompleteContext } from "@minesa-org/mini-interaction";
-import type { CommandInteraction } from "@minesa-org/mini-interaction";
+import type { AutocompleteContext } from "mini-interactions";
+import type { CommandInteraction } from "mini-interactions";
 import {
   adjustMammothIdols,
   formatCharacterLabel,

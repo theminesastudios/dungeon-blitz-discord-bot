@@ -13,15 +13,15 @@ import {
   TextDisplayBuilder,
   TextInputBuilder,
   TextInputStyle,
-} from "@minesa-org/mini-interaction";
+} from "mini-interactions";
 import { ComponentType, MessageFlags } from "discord-api-types/v10";
 import type {
   CommandInteraction,
   MessageActionRowComponent,
   MessageComponentInteraction,
   ModalSubmitInteraction,
-} from "@minesa-org/mini-interaction";
-import { waitUntil } from "@vercel/functions";
+} from "mini-interactions";
+import { waitUntil } from "../utils/background.js";
 import { componentEmoji, emoji } from "../ui/emojis.js";
 import {
   applyGrant,

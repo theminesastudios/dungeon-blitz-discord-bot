@@ -10,13 +10,13 @@ import {
 	StringSelectMenuBuilder,
 	StringSelectMenuOptionBuilder,
 	TextDisplayBuilder,
-} from "@minesa-org/mini-interaction";
+} from "mini-interactions";
 import { MessageFlags } from "discord-api-types/v10";
-import type { MessageActionRowComponent } from "@minesa-org/mini-interaction";
+import type { MessageActionRowComponent } from "mini-interactions";
 import type {
 	CommandInteraction,
 	MessageComponentInteraction,
-} from "@minesa-org/mini-interaction";
+} from "mini-interactions";
 import { isAdministrator, interactionDiscordId } from "../utils/discordInteractions.js";
 import { errorMessage, formatDuration, logInfo, logWarn, logError, startTimer } from "../utils/logger.js";
 import {
@@ -75,7 +75,7 @@ const PANEL_WARN_ACCENT = 0xf39c12;
 
 const CONTAINER_FLAGS = MessageFlags.IsComponentsV2;
 /**
- * The reload after a restart or cancel shares the interaction function's 30 s (vercel.json)
+ * The reload after a restart or cancel shares the Worker's request lifetime
  * with the write before it, so it gets a shorter budget. A read that misses it shows its
  * error in the panel; the notice still says what the write did.
  */

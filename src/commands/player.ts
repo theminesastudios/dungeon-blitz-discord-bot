@@ -1,8 +1,8 @@
 import {
   CommandBuilder,
   ContainerBuilder,
-} from "@minesa-org/mini-interaction";
-import type { AutocompleteContext, CommandInteraction } from "@minesa-org/mini-interaction";
+} from "mini-interactions";
+import type { AutocompleteContext, CommandInteraction } from "mini-interactions";
 import {
   buildPortraitUrl,
   findLiveCharacter,

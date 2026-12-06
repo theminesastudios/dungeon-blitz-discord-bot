@@ -6,9 +6,9 @@ import {
 	ContainerBuilder,
 	InteractionFlags,
 	TextDisplayBuilder,
-} from "@minesa-org/mini-interaction";
+} from "mini-interactions";
 import { MessageFlags } from "discord-api-types/v10";
-import type { CommandInteraction, MessageActionRowComponent } from "@minesa-org/mini-interaction";
+import type { CommandInteraction, MessageActionRowComponent } from "mini-interactions";
 import { isAdministrator, interactionDiscordId } from "../utils/discordInteractions.js";
 import { errorMessage, logInfo, logWarn } from "../utils/logger.js";
 import {
