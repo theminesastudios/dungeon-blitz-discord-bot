@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
 import { MongoClient, type Collection, type Document } from "mongodb";
+import { getWorkerMongoClient } from "./workerMongo.js";
 
 const PASSWORD_PARAMS = {
 	N: 16384,
@@ -94,7 +95,6 @@ export class GameAccountConflictError extends Error {
 	}
 }
 
-let clientPromise: Promise<MongoClient> | null = null;
 let indexesPromise: Promise<void> | null = null;
 
 function normalizeEmail(value: unknown): string {
@@ -142,16 +142,7 @@ function getMongoUri(): string {
 }
 
 async function getClient(): Promise<MongoClient> {
-	if (clientPromise) return clientPromise;
-	clientPromise = (async () => {
-		const client = new MongoClient(getMongoUri(), { ignoreUndefined: true });
-		await client.connect();
-		return client;
-	})().catch((error) => {
-		clientPromise = null;
-		throw error;
-	});
-	return clientPromise;
+	return getWorkerMongoClient(getMongoUri(), { ignoreUndefined: true });
 }
 
 async function getCollections(): Promise<{

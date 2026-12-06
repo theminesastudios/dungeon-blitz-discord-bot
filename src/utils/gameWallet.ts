@@ -1,4 +1,5 @@
 import { MongoClient, type Collection, type Document, type Filter } from "mongodb";
+import { getWorkerMongoClient } from "./workerMongo.js";
 import { adjustGameMammothIdols } from "./gameMaintenance.js";
 import type { SponsorHistory } from "./sponsorHistory.js";
 
@@ -166,11 +167,9 @@ export type PlayerProfile = {
 	wallets: GameWalletSummary[];
 };
 
-let clientPromise: Promise<MongoClient> | null = null;
 
 /** Kept well inside the interaction function's time budget so a stalled DB surfaces as an error. */
 const MONGO_SERVER_SELECTION_TIMEOUT_MS = 5_000;
-const MONGO_SOCKET_TIMEOUT_MS = 8_000;
 
 /** Discord caps autocomplete and select menus at 25 entries. */
 const PICKER_LIMIT = 25;
@@ -331,28 +330,13 @@ function toTimestampMs(value: unknown): number {
 }
 
 async function getClient(): Promise<MongoClient> {
-	if (clientPromise) return clientPromise;
 	const uri = process.env.GAME_MONGODB_URI?.trim() || process.env.MONGODB_URI?.trim();
 	if (!uri) throw new Error("GAME_MONGODB_URI or MONGODB_URI is required");
-
-	clientPromise = (async () => {
-		const client = new MongoClient(uri, {
-			ignoreUndefined: true,
-			// A dead or unreachable database must fail fast. Without a bounded
-			// server selection the driver stalls for its 30s default, which is
-			// longer than a Discord interaction lives, so the player would be left
-			// on an endless "thinking…" state instead of a readable error.
-			serverSelectionTimeoutMS: MONGO_SERVER_SELECTION_TIMEOUT_MS,
-			connectTimeoutMS: MONGO_SERVER_SELECTION_TIMEOUT_MS,
-			socketTimeoutMS: MONGO_SOCKET_TIMEOUT_MS,
-		});
-		await client.connect();
-		return client;
-	})().catch((error) => {
-		clientPromise = null;
-		throw error;
+	return getWorkerMongoClient(uri, {
+		ignoreUndefined: true,
+		serverSelectionTimeoutMS: MONGO_SERVER_SELECTION_TIMEOUT_MS,
+		connectTimeoutMS: MONGO_SERVER_SELECTION_TIMEOUT_MS,
 	});
-	return clientPromise;
 }
 
 function getGameDatabaseName(): string {

@@ -1,10 +1,11 @@
-import { runWithBackgroundContext } from "./utils/background.js";
+import { closeBackgroundResources, runWithBackgroundContext } from "./utils/background.js";
 import interactionsHandler from "../api/interactions.js";
 import indexHandler from "../api/index.js";
 import discordOAuthCallbackHandler from "../api/discord-oauth-callback.js";
 import discordLinkCallbackHandler from "../api/discord/link/callback.js";
 import gameHealthHandler from "../api/game-health.js";
 import gameLogHandler from "../api/game-log.js";
+import mongoHealthHandler from "../api/mongo-health.js";
 import gameStatsSyncHandler from "../api/game-stats/sync.js";
 import githubSponsorsHandler from "../api/github-sponsors.js";
 import serverMaintenanceHandler from "../api/server-maintenance.js";
@@ -24,6 +25,7 @@ const legacyRoutes: Record<string, LegacyHandler> = {
 	"/api/discord/link/callback": discordLinkCallbackHandler,
 	"/api/game-health": gameHealthHandler,
 	"/api/game-log": gameLogHandler,
+	"/api/mongo-health": mongoHealthHandler,
 	"/api/game-stats/sync": gameStatsSyncHandler,
 	"/api/github-sponsors": githubSponsorsHandler,
 	"/api/server-maintenance": serverMaintenanceHandler,
@@ -162,6 +164,29 @@ function normalizePath(pathname: string): string {
 	return pathname;
 }
 
+function trackBackgroundTasks(ctx: WorkerContext) {
+	const pending: Promise<unknown>[] = [];
+	return {
+		pending,
+		context: {
+			waitUntil(promise: Promise<unknown>) {
+				pending.push(promise);
+				ctx.waitUntil(promise);
+			},
+		},
+	};
+}
+
+async function closeAfterBackgroundTasks(
+	context: { waitUntil: (promise: Promise<unknown>) => void },
+	pending: Promise<unknown>[],
+): Promise<void> {
+	while (pending.length > 0) {
+		await Promise.allSettled(pending.splice(0));
+	}
+	await closeBackgroundResources(context);
+}
+
 async function invokeScheduledRoute(
 	path: string,
 	env: WorkerEnv,
@@ -181,19 +206,24 @@ async function invokeScheduledRoute(
 
 export default {
 	async fetch(request: Request, env: WorkerEnv, ctx: WorkerContext): Promise<Response> {
-		return runWithBackgroundContext(ctx, async () => {
+		const tracked = trackBackgroundTasks(ctx);
+		const response = await runWithBackgroundContext(tracked.context, async () => {
 			const path = normalizePath(new URL(request.url).pathname);
 			if (path === "/api/interactions") {
-				return interactionsHandler(request, env, ctx);
+				return interactionsHandler(request, env, tracked.context);
 			}
 			const handler = legacyRoutes[path];
 			if (!handler) return new Response("Not found", { status: 404 });
 			return callLegacyHandler(handler, request);
 		});
+		ctx.waitUntil(closeAfterBackgroundTasks(tracked.context, tracked.pending));
+		return response;
 	},
 
 	async scheduled(event: { cron?: string }, env: WorkerEnv, ctx: WorkerContext): Promise<void> {
-		await runWithBackgroundContext(ctx, async () => {
+		const tracked = trackBackgroundTasks(ctx);
+		try {
+			await runWithBackgroundContext(tracked.context, async () => {
 			const path = event.cron ? scheduledRoutes[event.cron] : undefined;
 			if (!path) {
 				console.warn(`[worker] no scheduled route for cron ${event.cron ?? "(unknown)"}`);
@@ -205,6 +235,9 @@ export default {
 					`[worker] scheduled ${path} failed: ${response.status} ${await response.text().catch(() => "")}`,
 				);
 			}
-		});
+			});
+		} finally {
+			await closeAfterBackgroundTasks(tracked.context, tracked.pending);
+		}
 	},
 };
