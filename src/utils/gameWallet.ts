@@ -483,6 +483,53 @@ export async function searchGameWallets(query: string): Promise<GameWalletSummar
 	return results.sort((a, b) => rank(a) - rank(b)).slice(0, PICKER_LIMIT);
 }
 
+/**
+ * Character search for moderation tools (`/admin ban`). Unlike the player pickers this
+ * also lists characters on saves no Discord user owns: a ban acts on the game user, so a
+ * player who never linked Discord — or left the server — must still be bannable. The owner
+ * is attached when there is one, so the label can say whose character it is.
+ */
+export async function searchModerationTargets(query: string): Promise<GameWalletSummary[]> {
+	const term = query.trim();
+	const { saves } = await getGameCollections();
+	const escaped = escapeRegex(term);
+	const numericId = /^\d+$/.test(term) ? Number(term) : null;
+
+	const filter = term
+		? ({
+				$or: [
+					{ "characters.name": { $regex: escaped, $options: "i" } },
+					...(numericId === null ? [] : [{ user_id: numericId }]),
+				],
+			} as Filter<RawSave>)
+		: ({ "characters.0": { $exists: true } } as Filter<RawSave>);
+
+	const matched = await saves
+		.find(filter)
+		.sort({ updatedAt: -1 })
+		.limit(PICKER_LIMIT * 2)
+		.toArray();
+
+	const owners = await loadOwners(matched.map((save) => normalizeBalance(save.user_id)));
+	const lowered = term.toLowerCase();
+	const results: GameWalletSummary[] = [];
+	for (const save of matched) {
+		const userId = normalizeBalance(save.user_id);
+		const owner = owners.get(userId) ?? null;
+		for (const character of Array.isArray(save.characters) ? save.characters : []) {
+			const name = String(character?.name ?? "").trim();
+			if (!name) continue;
+			if (term && userId !== numericId && !name.toLowerCase().includes(lowered)) continue;
+			results.push(toSaveSummary(save, character, owner));
+		}
+	}
+	const rank = (wallet: GameWalletSummary) => {
+		const name = wallet.characterName.toLowerCase();
+		return name === lowered ? 0 : name.startsWith(lowered) ? 1 : 2;
+	};
+	return results.sort((a, b) => rank(a) - rank(b)).slice(0, PICKER_LIMIT);
+}
+
 function findSaveCharacter(save: RawSave, characterName: string): RawSaveCharacter | null {
 	const normalized = characterName.trim().toLowerCase();
 	if (!normalized || !Array.isArray(save.characters)) return null;

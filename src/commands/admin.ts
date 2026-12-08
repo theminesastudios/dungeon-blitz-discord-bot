@@ -23,7 +23,7 @@ import { handleSponsorInfo } from "./sponsor-info.js";
 import { handleGrant } from "./grant.js";
 import { handleSponsorRole } from "./sponsor-role.js";
 import { handleProfile, handleProfileAutocomplete } from "./profile.js";
-import { handleBan, handleUnban } from "./moderation.js";
+import { handleBan, handleModerationAutocomplete, handleUnban } from "./moderation.js";
 import { BAN_DURATION_CHOICES } from "../utils/gameModeration.js";
 
 /**
@@ -63,10 +63,11 @@ export const adminCommand = {
       subcommand
         .setName("ban")
         .setDescription("Ban a player from the game for a limited time")
-        .addUserOption((option) =>
+        .addStringOption((option) =>
           option
-            .setName("target")
-            .setDescription("The Discord member to ban")
+            .setName("player")
+            .setDescription("Search by character name or game user ID")
+            .setAutocomplete(true)
             .setRequired(true),
         )
         .addStringOption((option) =>
@@ -88,10 +89,11 @@ export const adminCommand = {
       subcommand
         .setName("unban")
         .setDescription("Lift a player's game ban")
-        .addUserOption((option) =>
+        .addStringOption((option) =>
           option
-            .setName("target")
-            .setDescription("The Discord member to unban")
+            .setName("player")
+            .setDescription("Search by character name or game user ID")
+            .setAutocomplete(true)
             .setRequired(true),
         )
         .addStringOption((option) =>
@@ -312,6 +314,9 @@ export async function handleAdminAutocomplete(
   }
 
   switch (focused.subcommand) {
+    case "ban":
+    case "unban":
+      return handleModerationAutocomplete(autocomplete);
     case "profile":
       return handleProfileAutocomplete(autocomplete);
     case "credits":
