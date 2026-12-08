@@ -1,11 +1,10 @@
-import type { CommandInteraction } from "mini-interactions";
+import type { AutocompleteContext, CommandInteraction } from "mini-interactions";
 import { waitUntil } from "../utils/background.js";
 import {
   canManageGuild,
   interactionActorLabel,
   interactionDiscordId,
 } from "../utils/discordInteractions.js";
-import { findGameUserIdForDiscord } from "../utils/gameRewards.js";
 import {
   banDurationSeconds,
   banGamePlayer,
@@ -13,6 +12,13 @@ import {
   unbanGamePlayer,
   type BanDurationChoice,
 } from "../utils/gameModeration.js";
+import {
+  findGameWallet,
+  formatCharacterLabel,
+  formatOwner,
+  searchModerationTargets,
+  type GameWalletSummary,
+} from "../utils/gameWallet.js";
 import { publishGameLog, type GameLogField } from "../utils/gameLogChannel.js";
 import { COLORS, notice, v2 } from "../ui/containers.js";
 
@@ -27,18 +33,37 @@ function reportModeration(event: string, title: string, fields: GameLogField[]) 
   }
 }
 
-async function resolveGameUser(discordId: string): Promise<number | null> {
-  try {
-    return await findGameUserIdForDiscord(discordId);
-  } catch (error) {
-    console.error("[moderation] Game account lookup failed:", error);
+/**
+ * Resolves the `player` option to a live character. Autocomplete picks arrive as wallet
+ * selectors; free text falls back to an exact character-name or game-user-id match across
+ * every save — including players who never linked Discord, which is exactly who this
+ * command exists for.
+ */
+async function resolveTarget(input: string): Promise<GameWalletSummary | null> {
+  const direct = await findGameWallet(input).catch((error) => {
+    console.error("[moderation] Wallet lookup failed:", error);
     return null;
-  }
+  });
+  if (direct) return direct;
+  const matches = await searchModerationTargets(input);
+  const lowered = input.trim().toLowerCase();
+  return (
+    matches.find((wallet) => wallet.characterName.toLowerCase() === lowered) ??
+    matches[0] ??
+    null
+  );
+}
+
+/** How the target is named in replies and the operator log: character first, Discord when linked. */
+function targetLabel(wallet: GameWalletSummary): string {
+  const owner = wallet.owner ? `<@${wallet.owner.discordId}>` : formatOwner(null);
+  return `**${wallet.characterName}** (${owner})`;
 }
 
 /**
- * `/admin ban` and `/admin unban` take a player out of the game. The bot
- * resolves the Discord member to their linked game user and asks the game server to
+ * `/admin ban` and `/admin unban` take a player out of the game. The picker names a game
+ * character — not a Discord member — so a player who is not on Discord can still be
+ * banned. The bot resolves the character to their game user and asks the game server to
  * enforce or lift the ban — the game server is the only process that can refuse a login
  * and drop a live session.
  */
@@ -47,40 +72,37 @@ export async function handleBan(interaction: CommandInteraction) {
     return interaction.reply(v2(notice(COLORS.muted, "Not allowed", "You need the **Manage Server** permission to ban a player from the game.")));
   }
 
-  const target = interaction.options.getUser("target", true);
+  const playerInput = interaction.options.getString("player", true)!.trim();
   const durationChoice = interaction.options.getString(
     "duration",
     true,
   ) as BanDurationChoice;
   const reason = interaction.options.getString("reason", false)?.trim() || undefined;
   const actorId = interactionDiscordId(interaction);
-  const targetId = String(target?.user?.id ?? "").trim();
-  if (!targetId) {
-    return interaction.reply(v2(notice(COLORS.muted, "Check the target", "Pick a valid Discord member to ban.")));
-  }
-  if (actorId && targetId === actorId) {
-    return interaction.reply(v2(notice(COLORS.muted, "Check the target", "You cannot ban yourself.")));
-  }
 
   const durationSeconds = banDurationSeconds(durationChoice);
   const durationLabel = formatBanDuration(durationSeconds);
 
   interaction.deferReply({ flags: 64 });
   try {
-    const userId = await resolveGameUser(targetId);
-    if (userId === null) {
-      return interaction.editReply(v2(notice(COLORS.muted, "Nothing to do", `<@${targetId}> has no linked Dungeon Blitz account, so there is nothing to ban.`)));
+    const wallet = await resolveTarget(playerInput);
+    if (!wallet || !wallet.gameUserId) {
+      return interaction.editReply(v2(notice(COLORS.muted, "Nothing to do", `No Dungeon Blitz player matches **${playerInput.slice(0, 100)}**. Pick a character from the suggestions.`)));
+    }
+    const label = targetLabel(wallet);
+    if (actorId && wallet.owner?.discordId === actorId) {
+      return interaction.editReply(v2(notice(COLORS.muted, "Check the target", "You cannot ban yourself.")));
     }
 
     const result = await banGamePlayer({
-      userId,
+      userId: wallet.gameUserId,
       durationSeconds,
       reason,
       bannedByDiscordId: actorId,
     });
 
     reportModeration("game-ban", `Game ban applied — ${durationLabel}`, [
-      { name: "Player", value: `<@${targetId}>`, inline: true },
+      { name: "Player", value: label, inline: true },
       { name: "Game user", value: String(result.userId), inline: true },
       { name: "Duration", value: durationLabel, inline: true },
       ...(reason ? [{ name: "Reason", value: reason }] : []),
@@ -100,7 +122,7 @@ export async function handleBan(interaction: CommandInteraction) {
     return interaction.editReply(
       v2(
         notice(COLORS.danger, "Player banned from Dungeon Blitz", [
-          `<@${targetId}> cannot sign in ${
+          `${label} cannot sign in ${
             durationSeconds === null ? "until the ban is lifted." : "until the ban expires."
           }`,
           `Game user **${result.userId}** · ${durationLabel}${
@@ -115,7 +137,7 @@ export async function handleBan(interaction: CommandInteraction) {
     const message = error instanceof Error ? error.message : String(error);
     console.error("[moderation] Ban failed:", error);
     reportModeration("game-ban-error", "Game ban failed", [
-      { name: "Player", value: `<@${targetId}>`, inline: true },
+      { name: "Player", value: playerInput.slice(0, 200), inline: true },
       { name: "Duration", value: durationLabel, inline: true },
       { name: "Error", value: message.slice(0, 1000) },
     ]);
@@ -128,28 +150,25 @@ export async function handleUnban(interaction: CommandInteraction) {
     return interaction.reply(v2(notice(COLORS.muted, "Not allowed", "You need the **Manage Server** permission to lift a game ban.")));
   }
 
-  const target = interaction.options.getUser("target", true);
+  const playerInput = interaction.options.getString("player", true)!.trim();
   const reason = interaction.options.getString("reason", false)?.trim() || undefined;
   const actorId = interactionDiscordId(interaction);
-  const targetId = String(target?.user?.id ?? "").trim();
-  if (!targetId) {
-    return interaction.reply(v2(notice(COLORS.muted, "Check the target", "Pick a valid Discord member to unban.")));
-  }
 
   interaction.deferReply({ flags: 64 });
   try {
-    const userId = await resolveGameUser(targetId);
-    if (userId === null) {
-      return interaction.editReply(v2(notice(COLORS.muted, "Nothing to do", `<@${targetId}> has no linked Dungeon Blitz account.`)));
+    const wallet = await resolveTarget(playerInput);
+    if (!wallet || !wallet.gameUserId) {
+      return interaction.editReply(v2(notice(COLORS.muted, "Nothing to do", `No Dungeon Blitz player matches **${playerInput.slice(0, 100)}**. Pick a character from the suggestions.`)));
     }
+    const label = targetLabel(wallet);
 
     const result = await unbanGamePlayer({
-      userId,
+      userId: wallet.gameUserId,
       unbannedByDiscordId: actorId,
     });
 
     reportModeration("game-unban", "Game ban lifted", [
-      { name: "Player", value: `<@${targetId}>`, inline: true },
+      { name: "Player", value: label, inline: true },
       { name: "Game user", value: String(result.userId), inline: true },
       ...(reason ? [{ name: "Reason", value: reason }] : []),
       { name: "By", value: interactionActorLabel(interaction) },
@@ -158,7 +177,7 @@ export async function handleUnban(interaction: CommandInteraction) {
     return interaction.editReply(
       v2(
         notice(COLORS.success, "Game ban lifted", [
-          `<@${targetId}> can sign in to Dungeon Blitz again.`,
+          `${label} can sign in to Dungeon Blitz again.`,
           `Game user **${result.userId}**`,
           ...(reason ? [`Reason: ${reason}`] : []),
           `-# Lifted by ${interactionActorLabel(interaction)}`,
@@ -169,9 +188,33 @@ export async function handleUnban(interaction: CommandInteraction) {
     const message = error instanceof Error ? error.message : String(error);
     console.error("[moderation] Unban failed:", error);
     reportModeration("game-unban-error", "Game unban failed", [
-      { name: "Player", value: `<@${targetId}>`, inline: true },
+      { name: "Player", value: playerInput.slice(0, 200), inline: true },
       { name: "Error", value: message.slice(0, 1000) },
     ]);
     return interaction.editReply(v2(notice(COLORS.danger, "Unban failed", `The ban could not be lifted: ${message}`)));
+  }
+}
+
+/** Autocomplete for the `player` option of `/admin ban` and `/admin unban`. */
+export async function handleModerationAutocomplete(
+  autocomplete: AutocompleteContext,
+) {
+  const focused = autocomplete.getFocusedOption();
+  if (!focused || focused.name !== "player") {
+    autocomplete.respond([]);
+    return;
+  }
+
+  try {
+    const wallets = await searchModerationTargets(String(focused.value ?? ""));
+    autocomplete.respond(
+      wallets.map((wallet) => ({
+        name: formatCharacterLabel(wallet),
+        value: wallet.selector,
+      })),
+    );
+  } catch (error) {
+    console.error("[moderation] Autocomplete failed:", error);
+    autocomplete.respond([]);
   }
 }
