@@ -656,7 +656,13 @@ export async function findGameWallet(selector: string): Promise<GameWalletSummar
 		const { saves } = await getGameCollections();
 		const save = await saves.findOne({ _id: parsed.id } as Filter<RawSave>);
 		const character = save ? findSaveCharacter(save, parsed.characterName) : null;
-		return save && character ? toSaveSummary(save, character) : null;
+		if (!save || !character) return null;
+		// The owner comes along even on the direct selector path: moderation tools need it
+		// for the self-ban guard and the owner label, and without it a linked player reads
+		// as "unlinked" in exactly the replies where staff need to know who they banned.
+		const userId = normalizeBalance(save.user_id);
+		const owner = (await loadOwners([userId])).get(userId) ?? null;
+		return toSaveSummary(save, character, owner);
 	}
 
 	const matches = await searchGameWallets(normalized);
