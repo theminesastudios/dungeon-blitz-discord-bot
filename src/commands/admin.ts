@@ -24,14 +24,14 @@ import { handleGrant } from "./grant.js";
 import { handleSponsorRole } from "./sponsor-role.js";
 import { handleProfile, handleProfileAutocomplete } from "./profile.js";
 import { handleBan, handleModerationAutocomplete, handleUnban } from "./moderation.js";
-import { BAN_DURATION_CHOICES } from "../utils/gameModeration.js";
+import { BAN_DURATION_CHOICES, BAN_PENALTY_CHOICES } from "../utils/gameModeration.js";
 
 /**
  * The staff toolbox, grouped under one command so the command list stays short and the
  * tools that act on a player's save or the live server sit together:
  *
  *   /admin profile       — a player's playtime, characters, XP, balances, abilities and talents
- *   /admin ban / unban   — take a player out of the game, or let them back in
+ *   /admin ban / unban   — punish a player with a lockout or chat timeout, or lift it
  *   /admin maintenance   — start the in-game maintenance countdown
  *   /admin credits        — add credits for a donation, or remove credits added by mistake
  *   /admin idols          — add or subtract Mammoth Idols
@@ -62,7 +62,7 @@ export const adminCommand = {
     .addSubcommand((subcommand) =>
       subcommand
         .setName("ban")
-        .setDescription("Ban a player from the game for a limited time")
+        .setDescription("Punish a player with a game lockout or chat timeout")
         .addStringOption((option) =>
           option
             .setName("player")
@@ -73,8 +73,15 @@ export const adminCommand = {
         .addStringOption((option) =>
           option
             .setName("duration")
-            .setDescription("How long the ban lasts")
+            .setDescription("How long the penalty lasts")
             .addChoices(...BAN_DURATION_CHOICES)
+            .setRequired(true),
+        )
+        .addStringOption((option) =>
+          option
+            .setName("penalty")
+            .setDescription("What the player is punished with")
+            .addChoices(...BAN_PENALTY_CHOICES)
             .setRequired(true),
         )
         .addStringOption((option) =>
@@ -88,7 +95,7 @@ export const adminCommand = {
     .addSubcommand((subcommand) =>
       subcommand
         .setName("unban")
-        .setDescription("Lift a player's game ban")
+        .setDescription("Lift a player's game lockout or chat timeout")
         .addStringOption((option) =>
           option
             .setName("player")

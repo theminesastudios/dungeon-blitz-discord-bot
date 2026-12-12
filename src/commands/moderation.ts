@@ -9,8 +9,10 @@ import {
   banDurationSeconds,
   banGamePlayer,
   formatBanDuration,
+  formatBanPenalty,
   unbanGamePlayer,
   type BanDurationChoice,
+  type BanPenaltyChoice,
 } from "../utils/gameModeration.js";
 import {
   findGameWallet,
@@ -61,11 +63,11 @@ function targetLabel(wallet: GameWalletSummary): string {
 }
 
 /**
- * `/admin ban` and `/admin unban` take a player out of the game. The picker names a game
- * character — not a Discord member — so a player who is not on Discord can still be
- * banned. The bot resolves the character to their game user and asks the game server to
- * enforce or lift the ban — the game server is the only process that can refuse a login
- * and drop a live session.
+ * `/admin ban` applies a lockout or chat timeout, and `/admin unban` lifts it. The picker
+ * names a game character — not a Discord member — so a player who is not on Discord can still
+ * be punished. The bot resolves the character to their game user and asks the game server to
+ * enforce or lift the penalty — the game server is the only process that can refuse a login,
+ * drop a live session, or mute in-game chat.
  */
 export async function handleBan(interaction: CommandInteraction) {
   if (!canManageGuild(interaction)) {
@@ -77,6 +79,10 @@ export async function handleBan(interaction: CommandInteraction) {
     "duration",
     true,
   ) as BanDurationChoice;
+  const penaltyChoice = interaction.options.getString(
+    "penalty",
+    true,
+  ) as BanPenaltyChoice;
   const reason = interaction.options.getString("reason", false)?.trim() || undefined;
   const actorId = interactionDiscordId(interaction);
 
@@ -97,13 +103,19 @@ export async function handleBan(interaction: CommandInteraction) {
     const result = await banGamePlayer({
       userId: wallet.gameUserId,
       durationSeconds,
+      penalty: penaltyChoice,
       reason,
       bannedByDiscordId: actorId,
     });
+    // A game server older than penalty modes ignores the field and always applies the
+    // legacy full punishment, so a missing echo means full rather than what was requested.
+    const resultPenalty = result.penalty ?? "full";
+    const resultPenaltyLabel = formatBanPenalty(resultPenalty);
 
-    reportModeration("game-ban", `Game ban applied — ${durationLabel}`, [
+    reportModeration("game-ban", `${resultPenalty === "chat-timeout" ? "Chat timeout" : "Game ban"} applied — ${durationLabel}`, [
       { name: "Player", value: label, inline: true },
       { name: "Game user", value: String(result.userId), inline: true },
+      { name: "Penalty", value: resultPenaltyLabel, inline: true },
       { name: "Duration", value: durationLabel, inline: true },
       ...(reason ? [{ name: "Reason", value: reason }] : []),
       { name: "By", value: interactionActorLabel(interaction) },
@@ -119,18 +131,29 @@ export async function handleBan(interaction: CommandInteraction) {
     ]);
 
     const endsAt = result.expiresAt ? Date.parse(result.expiresAt) : NaN;
+    const expiryText = Number.isFinite(endsAt) ? ` · expires <t:${Math.floor(endsAt / 1000)}:R>` : "";
+    const effectText = resultPenalty === "chat-timeout"
+      ? `${label} can still play, but cannot use in-game chat ${
+        durationSeconds === null ? "until the timeout is lifted." : "until the timeout expires."
+      }`
+      : `${label} cannot sign in ${
+        durationSeconds === null ? "until the ban is lifted." : "until the ban expires."
+      }`;
     return interaction.editReply(
       v2(
-        notice(COLORS.danger, "Player banned from Dungeon Blitz", [
-          `${label} cannot sign in ${
-            durationSeconds === null ? "until the ban is lifted." : "until the ban expires."
-          }`,
-          `Game user **${result.userId}** · ${durationLabel}${
-            Number.isFinite(endsAt) ? ` · expires <t:${Math.floor(endsAt / 1000)}:R>` : ""
-          }`,
-          ...(reason ? [`Reason: ${reason}`] : []),
-          `-# Banned by ${interactionActorLabel(interaction)}`,
-        ]),
+        notice(
+          resultPenalty === "chat-timeout" ? COLORS.warning : COLORS.danger,
+          resultPenalty === "chat-timeout" ? "Chat timeout applied" : "Player banned from Dungeon Blitz",
+          [
+            effectText,
+            `Game user **${result.userId}** · ${resultPenaltyLabel} · ${durationLabel}${expiryText}`,
+            ...(resultPenalty === "full"
+              ? ["Gold and Dragon Ore were removed, and learned ability ranks were halved on every character."]
+              : []),
+            ...(reason ? [`Reason: ${reason}`] : []),
+            `-# ${resultPenalty === "chat-timeout" ? "Timed out" : "Banned"} by ${interactionActorLabel(interaction)}`,
+          ],
+        ),
       ),
     );
   } catch (error) {
@@ -138,6 +161,7 @@ export async function handleBan(interaction: CommandInteraction) {
     console.error("[moderation] Ban failed:", error);
     reportModeration("game-ban-error", "Game ban failed", [
       { name: "Player", value: playerInput.slice(0, 200), inline: true },
+      { name: "Penalty", value: formatBanPenalty(penaltyChoice), inline: true },
       { name: "Duration", value: durationLabel, inline: true },
       { name: "Error", value: message.slice(0, 1000) },
     ]);
@@ -166,19 +190,26 @@ export async function handleUnban(interaction: CommandInteraction) {
       userId: wallet.gameUserId,
       unbannedByDiscordId: actorId,
     });
+    const liftedPenalty = result.penalty;
+    const liftedLabel = liftedPenalty ? formatBanPenalty(liftedPenalty) : "game penalty";
+    const title = liftedPenalty === "chat-timeout" ? "Chat timeout lifted" : "Game ban lifted";
+    const effect = liftedPenalty === "chat-timeout"
+      ? `${label} can use in-game chat again.`
+      : `${label} can sign in to Dungeon Blitz again.`;
 
-    reportModeration("game-unban", "Game ban lifted", [
+    reportModeration("game-unban", title, [
       { name: "Player", value: label, inline: true },
       { name: "Game user", value: String(result.userId), inline: true },
+      { name: "Penalty", value: liftedLabel, inline: true },
       ...(reason ? [{ name: "Reason", value: reason }] : []),
       { name: "By", value: interactionActorLabel(interaction) },
     ]);
 
     return interaction.editReply(
       v2(
-        notice(COLORS.success, "Game ban lifted", [
-          `${label} can sign in to Dungeon Blitz again.`,
-          `Game user **${result.userId}**`,
+        notice(COLORS.success, title, [
+          effect,
+          `Game user **${result.userId}** · ${liftedLabel}`,
           ...(reason ? [`Reason: ${reason}`] : []),
           `-# Lifted by ${interactionActorLabel(interaction)}`,
         ]),

@@ -10,6 +10,16 @@ import { requestGameServerAdmin } from "./gameMaintenance.js";
  * ------------------------------------------------------------------ */
 
 export type BanDurationChoice = "1h" | "1d" | "3d" | "7d" | "30d" | "permanent";
+export type BanPenaltyChoice = "full" | "lockout" | "chat-timeout";
+
+export const BAN_PENALTY_CHOICES: Array<{
+  name: string;
+  value: BanPenaltyChoice;
+}> = [
+  { name: "Full-punishment", value: "full" },
+  { name: "Lockout-only", value: "lockout" },
+  { name: "Chat-timeout", value: "chat-timeout" },
+];
 
 export const BAN_DURATION_CHOICES: Array<{
   name: string;
@@ -57,6 +67,17 @@ export function formatBanDuration(seconds: number | null): string {
   return plural(seconds, "second");
 }
 
+export function formatBanPenalty(penalty: BanPenaltyChoice): string {
+  switch (penalty) {
+    case "full":
+      return "full punishment";
+    case "lockout":
+      return "lockout only";
+    case "chat-timeout":
+      return "chat timeout";
+  }
+}
+
 export type BanResult = {
   ok: true;
   userId: number;
@@ -67,12 +88,16 @@ export type BanResult = {
   expiresAt?: string;
   /** How many live sessions it dropped as part of the ban. */
   sessionsClosed?: number;
+  /** Echoed by game servers new enough to know penalty modes. */
+  penalty?: BanPenaltyChoice;
 };
 
 export type UnbanResult = {
   ok: true;
   userId: number;
   characterName?: string;
+  /** Present on game servers new enough to know penalty modes. */
+  penalty?: BanPenaltyChoice;
 };
 
 /**
@@ -83,6 +108,7 @@ export type UnbanResult = {
 export async function banGamePlayer(input: {
   userId: number;
   durationSeconds: number | null;
+  penalty: BanPenaltyChoice;
   reason?: string;
   bannedByDiscordId: string;
 }): Promise<BanResult> {
@@ -95,6 +121,7 @@ export async function banGamePlayer(input: {
       userId: input.userId,
       permanent: input.durationSeconds === null,
       durationSeconds: input.durationSeconds,
+      penalty: input.penalty,
       ...(input.reason ? { reason: input.reason } : {}),
       bannedByDiscordId: input.bannedByDiscordId,
     },
