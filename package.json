@@ -30,6 +30,6 @@
 	"dependencies": {
 		"dotenv": "^17.2.3",
 		"mini-interactions": "^0.17.0",
-		"mongodb": "^7.0.0"
+		"mongodb": "^7.10.0"
 	}
 }
