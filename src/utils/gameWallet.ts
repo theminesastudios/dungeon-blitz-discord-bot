@@ -403,6 +403,22 @@ async function loadOwners(userIds: number[]): Promise<Map<number, CharacterOwner
 	return owners;
 }
 
+/**
+ * Saves should never carry duplicate names, but a corrupt one has been seen in production.
+ * Every bot action addresses a character by name, and Discord rejects repeated interactive
+ * ids/values, so only the first occurrence is actionable anyway.
+ */
+function uniqueNamedCharacters(save: RawSave): RawSaveCharacter[] {
+	if (!Array.isArray(save.characters)) return [];
+	const seenNames = new Set<string>();
+	return save.characters.filter((character) => {
+		const key = String(character?.name ?? "").trim().toLowerCase();
+		if (!key || seenNames.has(key)) return false;
+		seenNames.add(key);
+		return true;
+	});
+}
+
 /** Every named character on the given saves whose account is linked, newest save first. */
 async function charactersOf(
 	saves: RawSave[],
@@ -413,8 +429,8 @@ async function charactersOf(
 	for (const save of saves) {
 		const owner = owners.get(normalizeBalance(save.user_id));
 		if (!owner) continue;
-		for (const character of Array.isArray(save.characters) ? save.characters : []) {
-			if (!String(character?.name ?? "").trim() || !keep(character, save)) continue;
+		for (const character of uniqueNamedCharacters(save)) {
+			if (!keep(character, save)) continue;
 			results.push(toSaveSummary(save, character, owner));
 		}
 	}
@@ -516,9 +532,8 @@ export async function searchModerationTargets(query: string): Promise<GameWallet
 	for (const save of matched) {
 		const userId = normalizeBalance(save.user_id);
 		const owner = owners.get(userId) ?? null;
-		for (const character of Array.isArray(save.characters) ? save.characters : []) {
+		for (const character of uniqueNamedCharacters(save)) {
 			const name = String(character?.name ?? "").trim();
-			if (!name) continue;
 			if (term && userId !== numericId && !name.toLowerCase().includes(lowered)) continue;
 			results.push(toSaveSummary(save, character, owner));
 		}
@@ -577,8 +592,7 @@ export async function listSaveCharacters(gameUserId: number): Promise<GameWallet
 	const { saves } = await getGameCollections();
 	const save = await saves.findOne({ user_id: userId } as Filter<RawSave>);
 	if (!save || !Array.isArray(save.characters)) return [];
-	return save.characters
-		.filter((character) => String(character?.name ?? "").trim().length > 0)
+	return uniqueNamedCharacters(save)
 		.map((character) => toSaveSummary(save, character))
 		.sort((a, b) => b.characterLevel - a.characterLevel);
 }
