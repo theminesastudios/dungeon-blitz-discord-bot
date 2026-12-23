@@ -5,6 +5,7 @@ import {
 	getAccountActivity,
 	getCharacterProgress,
 	getPlayerProfile,
+	listSaveCharacters,
 	searchGameWallets,
 	searchPlayers,
 	setWalletCollectionsForTests,
@@ -111,6 +112,8 @@ setWalletCollectionsForTests({
 					talentPoints: { "2": 50, "1": 12, "3": "x" },
 				},
 				{ name: "NewRogue", class: "Rogue", level: 3, gold: 5, mammothIdols: 700 },
+				// Corrupt saves can repeat a character; only the first is actionable.
+				{ name: "newrogue", class: "Rogue", level: 1, gold: 0, mammothIdols: 700 },
 			],
 		},
 		{
@@ -175,6 +178,10 @@ try {
 	assert.equal(await findLiveCharacter("MaxTester"), null);
 	assert.equal(await findLiveCharacter("MaxOrphan"), null);
 	assert.equal(await findLiveCharacter("Max"), null, "no partial matches");
+
+	// The roster behind `/account view` cannot repeat a name: Discord rejects repeated
+	// button custom ids, and name-based actions cannot tell two copies apart.
+	assert.deepEqual((await listSaveCharacters(14)).map((c) => c.characterName), ["MaxMage", "NewRogue"]);
 
 	// Staff pickers: one row per Discord user with their live roster.
 	const players = await searchPlayers("max");
