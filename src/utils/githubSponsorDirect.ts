@@ -82,6 +82,7 @@ async function isAccountSponsoringTarget(
 		headers: {
 			...(token ? { Authorization: `Bearer ${token}` } : {}),
 			"Content-Type": "application/json",
+			"User-Agent": "dungeon-blitz-discord-bot",
 		},
 		body: JSON.stringify({
 			query,
