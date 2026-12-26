@@ -3,11 +3,13 @@ import { maxUsedCentsBeforeCharge, spendableRoyalSigils } from "../src/utils/spo
 import {
 	buildSponsorHistory,
 	estimatedSponsorshipHistory,
+	fetchGithubSponsorEvents,
 	formatSponsorHistory,
 	githubEventsFromActivities,
 	patreonEventsFromPledges,
 	type GithubSponsorActivity,
 } from "../src/utils/sponsorHistory.js";
+import { getDirectSponsorMatch } from "../src/utils/githubSponsorDirect.js";
 
 const monthly = (cents: number, name = "Tier") => ({ monthlyPriceInCents: cents, isOneTime: false, name });
 const activity = (action: string, timestamp: string, tier = monthly(300), sponsorableLogin?: string): GithubSponsorActivity => ({
@@ -141,3 +143,65 @@ const oneTimeFallback = estimatedSponsorshipHistory(
 	now,
 );
 assert.equal(oneTimeFallback?.totalCents, 2_500);
+
+// Cloudflare Workers `fetch()` sends no default User-Agent, and GitHub rejects requests
+// without one with HTTP 403. Every GitHub sponsor API call must send an explicit User-Agent.
+{
+	const previousFetch = globalThis.fetch;
+	const previousToken = process.env.GITHUB_TOKEN;
+	const previousTargets = process.env.GITHUB_SPONSOR_TARGETS;
+	const seenUserAgents: string[] = [];
+	process.env.GITHUB_TOKEN = "test-token";
+	process.env.GITHUB_SPONSOR_TARGETS = "theminesastudios";
+	globalThis.fetch = (async (_input, init) => {
+		const headers = new Headers(init?.headers);
+		const userAgent = headers.get("user-agent")?.trim() ?? "";
+		seenUserAgents.push(userAgent);
+		if (!userAgent) {
+			return new Response("Request forbidden by administrative rules.", { status: 403 });
+		}
+		const body = typeof init?.body === "string" ? init.body : "";
+		if (body.includes("isSponsoredBy")) {
+			return new Response(
+				JSON.stringify({ data: { repositoryOwner: { isSponsoredBy: true } } }),
+				{ status: 200, headers: { "content-type": "application/json" } },
+			);
+		}
+		return new Response(
+			JSON.stringify({
+				data: {
+					repositoryOwner: {
+						sponsorsActivities: {
+							pageInfo: { hasNextPage: false, endCursor: null },
+							nodes: [
+								{
+									action: "NEW_SPONSORSHIP",
+									timestamp: "2026-12-15T12:00:00Z",
+									sponsor: { login: "newdonor" },
+									sponsorsTier: { monthlyPriceInCents: 500, isOneTime: true, name: "$5 one-time" },
+								},
+							],
+						},
+					},
+				},
+			}),
+			{ status: 200, headers: { "content-type": "application/json" } },
+		);
+	}) as typeof fetch;
+
+	try {
+		const events = await fetchGithubSponsorEvents("newdonor", Date.parse("2026-12-26T00:00:00Z"));
+		assert.equal(events.length, 1);
+		assert.equal(events[0]?.cents, 500);
+		const direct = await getDirectSponsorMatch("newdonor");
+		assert.equal(direct.isSponsor, true);
+		assert.equal(seenUserAgents.length, 2);
+		assert.ok(seenUserAgents.every((ua) => ua.length > 0), "every GitHub request sends a User-Agent");
+	} finally {
+		globalThis.fetch = previousFetch;
+		if (previousToken === undefined) delete process.env.GITHUB_TOKEN;
+		else process.env.GITHUB_TOKEN = previousToken;
+		if (previousTargets === undefined) delete process.env.GITHUB_SPONSOR_TARGETS;
+		else process.env.GITHUB_SPONSOR_TARGETS = previousTargets;
+	}
+}

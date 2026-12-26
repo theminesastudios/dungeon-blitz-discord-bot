@@ -759,6 +759,7 @@ async function fetchSponsorPage(
 		headers: {
 			...(token ? { Authorization: `Bearer ${token}` } : {}),
 			"Content-Type": "application/json",
+			"User-Agent": "dungeon-blitz-discord-bot",
 		},
 		body: JSON.stringify({
 			query,
@@ -1300,6 +1301,7 @@ export async function getSponsorDonationInfo(
 				headers: {
 					...(token ? { Authorization: `Bearer ${token}` } : {}),
 					"Content-Type": "application/json",
+					"User-Agent": "dungeon-blitz-discord-bot",
 				},
 				signal: getSponsorFetchSignal(),
 				body: JSON.stringify({
@@ -1406,6 +1408,7 @@ async function isUserContributorOfPrivateRepo(
 			headers: {
 				Authorization: `Bearer ${token}`,
 				"Content-Type": "application/json",
+				"User-Agent": "dungeon-blitz-discord-bot",
 			},
 		});
 
@@ -1451,6 +1454,7 @@ async function isUserContributorOfPrivateRepo(
 				Authorization: `Bearer ${token}`,
 				Accept: "application/vnd.github+json",
 				"Content-Type": "application/json",
+				"User-Agent": "dungeon-blitz-discord-bot",
 			},
 		}
 	);

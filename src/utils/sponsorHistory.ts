@@ -516,7 +516,11 @@ async function fetchAllGithubActivitiesLive(): Promise<GithubSponsorActivity[]> 
 		for (let page = 0; page < 50; page += 1) {
 			const response = await fetch(GITHUB_GRAPHQL_URL, {
 				method: "POST",
-				headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+				headers: {
+					Authorization: `Bearer ${token}`,
+					"Content-Type": "application/json",
+					"User-Agent": "dungeon-blitz-discord-bot",
+				},
 				signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
 				body: JSON.stringify({ query, variables: { login, cursor } }),
 			});
@@ -642,7 +646,10 @@ async function fetchPatreonMembersLive(): Promise<PatreonMember[]> {
 	const members: PatreonMember[] = [];
 	for (let page = 0; url && page < 50; page += 1) {
 		const response = await fetch(url, {
-			headers: { Authorization: `Bearer ${token}` },
+			headers: {
+				Authorization: `Bearer ${token}`,
+				"User-Agent": "dungeon-blitz-discord-bot",
+			},
 			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
 		});
 		if (!response.ok) throw new Error(`Patreon members request failed (${response.status})`);
