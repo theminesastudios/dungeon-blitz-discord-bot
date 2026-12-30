@@ -62,7 +62,14 @@ function installFetch(restartResponse: { status: number; body: Record<string, un
 			body: init?.body ? JSON.parse(String(init.body)) : null,
 			headers: (init?.headers ?? {}) as Record<string, string>,
 		});
-		if (target.includes("discord.com")) {
+		let isDiscordHost = false;
+		try {
+			const host = new URL(target).hostname.toLowerCase();
+			isDiscordHost = host === "discord.com" || host.endsWith(".discord.com");
+		} catch {
+			isDiscordHost = false;
+		}
+		if (isDiscordHost) {
 			return { ok: true, status: 204, async text() { return ""; } } as any;
 		}
 		return new Response(JSON.stringify(restartResponse.body), {
