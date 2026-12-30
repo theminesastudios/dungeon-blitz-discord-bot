@@ -111,10 +111,7 @@ export function isValidGamePassword(value: unknown): value is string {
 }
 
 function deriveClientPasswordDigest(plainPassword: string): string {
-	return crypto
-		.createHash("sha256")
-		.update(`#bmg#${plainPassword}`, "utf8")
-		.digest("hex");
+	return `#bmg#${plainPassword}`;
 }
 
 export async function createGamePasswordRecord(plainPassword: string) {
