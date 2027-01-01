@@ -11,18 +11,25 @@ import {
 import type { CommandInteraction, ModalSubmitInteraction } from "mini-interactions";
 import type { APIAttachment } from "discord-api-types/v10";
 import {
-	buildIssueBody,
 	createFeedbackIssue,
 	getInstallationToken,
 	getIssueRepo,
 	getReportCooldownRemainingMs,
-	normalizeIssueTitle,
 	recordFeedback,
+} from "../utils/githubIssues.js";
+import {
+	buildIssueBody,
+	DEFAULT_ATTACHMENT_LIMIT_BYTES,
+	getFeedbackTracker,
+	normalizeIssueTitle,
+	type FeedbackContext,
 	type FeedbackType,
 	type IssueFailureReason,
 	type ReportAttachment,
-} from "../utils/githubIssues.js";
+} from "../utils/feedbackShared.js";
 import { archiveAttachments, MAX_ATTACHMENT_BYTES } from "../utils/bugAttachments.js";
+import { uploadLinearAttachments } from "../utils/linearAttachments.js";
+import { createLinearAttachmentLinks, createLinearFeedbackIssue, getLinearConfig } from "../utils/linearIssues.js";
 import { interactionDiscordId, interactionUsername } from "../utils/discordInteractions.js";
 import { errorMessage, logError, logWarn } from "../utils/logger.js";
 
@@ -157,6 +164,7 @@ export function resolveUploadedAttachments(input: {
 			url,
 			filename,
 			isImage: (resolved.content_type ?? "").startsWith("image/"),
+			...(resolved.content_type ? { contentType: resolved.content_type } : {}),
 			...(typeof resolved.size === "number" ? { size: resolved.size } : {}),
 		});
 	}
@@ -167,6 +175,13 @@ export function resolveUploadedAttachments(input: {
 /* ------------------------------------------------------------------
  * Modal
  * ------------------------------------------------------------------ */
+
+/** Active per-file cap shown in the modal and enforced by the selected tracker. */
+export function feedbackAttachmentLimitBytes(env: NodeJS.ProcessEnv = process.env): number {
+	return getFeedbackTracker(env) === "linear"
+		? (getLinearConfig(env)?.maxAttachmentBytes ?? DEFAULT_ATTACHMENT_LIMIT_BYTES)
+		: MAX_ATTACHMENT_BYTES;
+}
 
 export function buildFeedbackModal() {
 	const labels = [
@@ -230,7 +245,7 @@ export function buildFeedbackModal() {
 			new LabelBuilder()
 				.setLabel("Screenshot or video (optional)")
 				.setDescription(
-					`Up to ${MAX_ATTACHMENTS} files, ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB each. Attached to the feedback.`,
+					`Up to ${MAX_ATTACHMENTS} files, ${feedbackAttachmentLimitBytes() / (1024 * 1024)} MB each. Attached to the feedback.`,
 				)
 				.setComponent(
 					new FileUploadBuilder()
@@ -246,6 +261,26 @@ export function buildFeedbackModal() {
 		.setCustomId(FEEDBACK_MODAL_ID)
 		.setTitle("Send feedback")
 		.addComponents(...labels);
+}
+
+/** Discord/technical context carried into the tracker when it exists on the interaction. */
+export function feedbackContextFromInteraction(interaction: ModalSubmitInteraction): FeedbackContext {
+	const raw = interaction as ModalSubmitInteraction & {
+		guild_id?: string | null;
+		channel_id?: string | null;
+		message?: { id?: string } | null;
+	};
+	return {
+		...(raw.guild_id ? { guildId: String(raw.guild_id) } : {}),
+		...(raw.channel_id ? { channelId: String(raw.channel_id) } : {}),
+		...(raw.message?.id ? { messageId: String(raw.message.id) } : {}),
+		...(process.env.FEEDBACK_GAME_VERSION?.trim()
+			? { gameVersion: process.env.FEEDBACK_GAME_VERSION.trim() }
+			: {}),
+		...(process.env.FEEDBACK_GAME_PLATFORM?.trim()
+			? { platform: process.env.FEEDBACK_GAME_PLATFORM.trim() }
+			: {}),
+	};
 }
 
 /* ------------------------------------------------------------------
@@ -307,39 +342,59 @@ async function handleFeedbackSubmit(interaction: ModalSubmitInteraction) {
 
 	try {
 		// Discord's copy of a modal upload expires within a day, so it is copied into
-		// the tracker before the issue is written. Without a token there is nothing
-		// to archive with, and createFeedbackIssue reports that failure below.
+		// the active tracker before the issue is written. Linear is the default;
+		// FEEDBACK_TRACKER=github keeps the old repository-archive rollback path.
+		const tracker = getFeedbackTracker();
+		const attachmentLimitBytes = feedbackAttachmentLimitBytes();
 		let attachments = uploads;
 		let tooLarge: string[] = [];
+		let uploadFailed: string[] = [];
 		if (uploads.length > 0) {
-			const auth = await getInstallationToken();
-			if (auth.ok) {
-				const { owner, repo } = getIssueRepo();
-				const archived = await archiveAttachments({
-					attachments: uploads,
-					token: auth.token,
-					owner,
-					repo,
-					discordId,
-				});
+			if (tracker === "linear") {
+				const archived = await uploadLinearAttachments({ attachments: uploads });
 				attachments = archived.attachments;
 				tooLarge = archived.tooLarge;
+				uploadFailed = archived.failed;
+			} else {
+				const auth = await getInstallationToken();
+				if (auth.ok) {
+					const { owner, repo } = getIssueRepo();
+					const archived = await archiveAttachments({
+						attachments: uploads,
+						token: auth.token,
+						owner,
+						repo,
+						discordId,
+					});
+					attachments = archived.attachments;
+					tooLarge = archived.tooLarge;
+					uploadFailed = archived.failed;
+				}
 			}
 		}
 
 		const issueTitle = normalizeIssueTitle(title);
-		const result = await createFeedbackIssue({
+		const body = buildIssueBody({
 			type: feedbackType,
-			title: issueTitle,
-			body: buildIssueBody({
-				type: feedbackType,
-				reporterId: discordId,
-				reporterUsername: username || null,
-				description: description.trim(),
-				steps: steps.trim(),
-				attachments,
-			}),
+			reporterId: discordId,
+			reporterUsername: username || null,
+			description: description.trim(),
+			steps: steps.trim(),
+			attachments,
+			context: feedbackContextFromInteraction(interaction),
+			attachmentLimitBytes,
 		});
+		const result =
+			tracker === "linear"
+				? await createLinearFeedbackIssue({ type: feedbackType, title: issueTitle, body })
+				: await createFeedbackIssue({ type: feedbackType, title: issueTitle, body });
+
+		if (result.ok && tracker === "linear" && result.id) {
+			const uploaded = attachments.filter((attachment) => attachment.archived);
+			if (uploaded.length > 0) {
+				await createLinearAttachmentLinks({ issueId: result.id, attachments: uploaded });
+			}
+		}
 
 		if (!result.ok) {
 			// not-configured and a permission failure are operator problems, not player
@@ -365,14 +420,19 @@ async function handleFeedbackSubmit(interaction: ModalSubmitInteraction) {
 			title: issueTitle,
 		});
 
-		// The number rather than the link: the tracker is private, so a player following
-		// the URL would only meet a 403.
+		// The identifier rather than the URL: neither tracker is a player-facing surface.
+		const issueRef = result.identifier || `#${result.number}`;
+		const limitMb = attachmentLimitBytes / (1024 * 1024);
 		const sizeNote =
 			tooLarge.length > 0
-				? `\n-# ${tooLarge.join(", ")} ${tooLarge.length === 1 ? "was" : "were"} over ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB and could not be kept. Trim or compress it and post it when you follow up.`
+				? `\n-# ${tooLarge.join(", ")} ${tooLarge.length === 1 ? "was" : "were"} over ${limitMb} MB and could not be kept. Trim or compress it and post it when you follow up.`
+				: "";
+		const failedNote =
+			uploadFailed.length > 0
+				? `\n-# ${uploadFailed.join(", ")} could not be uploaded after retrying; the ticket keeps temporary Discord links instead.`
 				: "";
 		return interaction.editReply({
-			content: `Thanks — logged as **#${result.number}**. The team will take a look. Quote that number if you follow up.${sizeNote}`,
+			content: `Thanks — logged as **${issueRef}**. The team will take a look. Quote that reference if you follow up.${sizeNote}${failedNote}`,
 		});
 	} catch (error) {
 		logError("feedback", "Unexpected failure while filing feedback", {
