@@ -39,7 +39,7 @@ Every reply is a Components V2 **container**; follow-up actions are buttons, sel
 - `/lobby world [channel]` (administrator, every guild) moves the game's world (lobby) chat to a Discord channel: the game server links its Discord lobby to that channel (Discord "Linked Channels"), so players speak there as themselves through the game. Give a channel as `#channel-name`, `<#id>` or a raw id; `none` returns to the server's default channel, and running it with no channel shows the channel in use now. The reply only says the channel moved once the game server confirms the link. The game holds one lobby link at a time, so the last guild to move it wins. See [Linked lobby chat](#linked-lobby-chat).
 - `/authorize [connection]` sends owner-bound Discord OAuth links that connect a player's Discord account to the game's Discord surfaces: the Game Stats widget on their profile, the Social SDK's friends and rich presence, and its lobbies and chat. `connection` picks one; without it the reply offers a link for each, plus an "everything" link that authorizes them together. Links expire after 10 minutes and only the player who invoked the command can complete them.
 - `/packs` opens the pack shop with the player's current spendable Royal Sigil balance at the top: Sponsor (free, once, Sponsor role), Booster (free, once, for members who have boosted the community server for 7 days — the member's `premium_since` is always read on `DISCORD_GUILD_ID`, whatever guild `/packs` was run in), and the paid Supporter, Adventurer, Hero and Champions' packs. Each pack shows its banner from `public/assets/packs/<id>.png`, served from the production deployment, and what it hands out matches that banner, trove keys (`DragonKeys`) included; a pack promising several mounts or dyes never rolls the same one twice. The Booster claim is recorded in the `packClaims` collection rather than on the profile, so a booster needs no linked GitHub account. It writes each pack's rewards straight into the chosen character's save: credit is deducted (or the one-time Sponsor Pack claim recorded) before the rewards roll, and a purchase whose rewards cannot be written is refunded automatically. Every write is addressed by the `_id` of the save document the shop read the character from, and each reward is **confirmed by reading the character back out of the save** — a write MongoDB accepted but the save does not show is reported as failed (and refunded) instead of confirmed, so the shop can never charge for rewards nobody can find.
-- `/feedback` opens a modal for either a bug report or a feature request and files it as a GitHub issue in the private tracker, recording the reporter as their Discord username and user ID and optionally linking screenshots they upload. Any member can use it in the server, one feedback item per 10 minutes; the confirmation is ephemeral and quotes the issue number rather than a link, because the tracker is private.
+- `/feedback` opens a modal for either a bug report or a feature request and files it as a Linear issue in Triage, recording the reporter as their Discord username and user ID and uploading screenshots/videos they attach into Linear. Any member can use it in the server, one feedback item per 10 minutes; the confirmation is ephemeral and quotes the issue identifier rather than a link, because the tracker is private.
 - `/admin profile player` (administrator) shows a player's Discord and GitHub identity, sponsor state, shop credit and every live character's balances.
 - `/admin ban target duration [reason]` (administrator) bans a Discord member from the game for a limited time. `duration` is one of `1-hour`, `1-day`, `3-days`, `7-days`, `30-days` or `Permanent`; the bot resolves the member to their linked game user and asks the game server to enforce it, which also drops a live session.
 - `/admin unban target [reason]` (administrator) lifts a game ban, permanent or otherwise.
@@ -252,58 +252,55 @@ The `/` mapping is what lets the page and its files load at all; `/game-ws` is t
 
 ## Player feedback (`/feedback`)
 
-Every member of the server can file a bug or feature request straight into the private issue tracker. The command checks a per-player cooldown first, opens a modal (a Bug/Feature radio, summary, details, optional steps or use case, optional screenshots), then POSTs to `POST /repos/{owner}/{repo}/issues`.
+Every member of the server can file a bug or feature request straight into Linear. The command checks a per-player cooldown first, opens a modal (a Bug/Feature radio, summary, details, optional steps or use case, optional screenshots), then creates the issue in the configured team's **Triage** state with `issueCreate`.
 
-The radio choice becomes GitHub's **issue type metadata**: `Bug` or `Feature`. The body also starts with `Type: Bug` or `Type: Feature`, then records the reporter as **Discord username followed by the user ID in parentheses** (`Reported by hansklein (1234567890)`), then the two text fields. A bug's third field is rendered as **Steps to reproduce**; a feature's as **Use case**. The body does not record the server or a timestamp: every report lands in the one tracker, and GitHub stamps its own open time. **Both text fields are wrapped in fenced code blocks on purpose** — without the fence a player could inject an `@everyone` ping or a tracking link into a ticket that staff read. The tracker is private, but it is still a shared surface.
+The body starts with `Type: Bug` or `Type: Feature`, then records the reporter as **Discord username followed by the user ID in parentheses** (`Reported by hansklein (1234567890)`), the Discord channel link (and message link when Discord supplies one), optional game version/platform metadata, then the two text fields. A bug's third field is rendered as **Steps to reproduce**; a feature's as **Use case**. **Both text fields are wrapped in fenced code blocks on purpose** — without the fence a player could inject an `@everyone` ping or a tracking link into a ticket that staff read. The tracker is private, but it is still a shared surface.
 
-Reports are labelled `from-discord` so Discord filings are filterable. The title carries no `[Discord]` prefix: the label already records provenance, and a prefix only spends the title budget restating it. A missing label or disabled issue type makes GitHub reject the whole request with a `422`, so the bot retries without only the rejected metadata — the feedback is still filed and the type remains visible in the body.
+The radio choice is mapped to the Linear `Bug` or `Feature` label (`Feature Request` is used when that is the existing workspace label), and every report is labelled `from-discord`, so Discord filings remain filterable. Missing labels are created in the target team when the API key may manage labels; if that permission is missing, the report is still filed and only the labels are omitted. The title carries no `[Discord]` prefix: the label already records provenance, and a prefix only spends the title budget restating it.
+
+`FEEDBACK_TRACKER` selects the backend. It defaults to `linear`; set it to `github` to roll back to the previous private-GitHub-tracker implementation without a code revert.
 
 ### Screenshots and videos
 
-The modal offers an optional upload of up to 3 files, **10 MB each**. Images render inline in the issue body; anything else (a video, a log, a save) becomes a bullet link with its size.
+The modal offers an optional upload of up to 3 files, **10 MB each by default**. Images render inline in the issue description; anything else (a video, a log, a save) becomes a bullet link with its size. Each uploaded Linear asset is also connected to the issue with `attachmentCreate`.
 
-**The file is copied into the tracker repository, not linked on Discord.** A modal upload lives at a Discord `ephemeral-attachments/…?ex=…&is=…&hm=…` URL whose signature expires within about a day. GitHub's image proxy only caches images, and only once someone opens the issue; a video is a plain link nothing caches, so by the time staff clicked it Discord answered "This content is no longer available". GitHub's issues API has no attachment field either (the upload in GitHub's own editor is a web-only endpoint), so on submit the bot:
+**The file is copied into Linear, not linked on Discord.** A modal upload lives at a Discord `ephemeral-attachments/…?ex=…&is=…&hm=…` URL whose signature expires within about a day, so on submit the bot:
 
-1. downloads each file from Discord, refusing anything over 10 MB (the stream is counted, not just `Content-Length`);
-2. commits all of the report's files in **one commit** to a dedicated branch of the tracker repo — `bug-report-attachments` by default, created as an orphan the first time so it carries none of the code — under `reports/<date>/<discordId>-<ms>/<file>`;
-3. links those files in the issue: `blob/…?raw=true` for images (renders inline), the `blob/…` page for everything else (view or download).
+1. downloads each file from Discord as soon as the report arrives, refusing anything over the configured Linear cap;
+2. calls Linear's `fileUpload` mutation with the filename, content type and exact byte size to receive a signed upload URL;
+3. PUTs the bytes to that signed URL, copying every header Linear returned, then uses the resulting permanent `assetUrl` in the issue body and attachment link.
 
-The files sit behind the private repository's permissions, so only people who can read the issue can open them. A file over the cap, or one that could not be archived (most likely a missing permission — see below), keeps its Discord link with a note in the issue that it expires; the report itself is always filed. A player whose file was too large is told so in the confirmation.
+When Discord or the CDN supplies the byte length (the normal path), the CDN response is streamed straight into the signed PUT rather than held in memory. The stream is still counted, so a lying or missing `Content-Length` cannot exceed the cap. Only a download with no trustworthy length is buffered, and that fallback is bounded by the same cap. Failed downloads, signed-upload requests and PUTs are retried with a fresh download/upload attempt. A file over the cap, or one that still cannot be uploaded, keeps its Discord link with a note in the issue that it expires; the report itself is always filed. A player whose file was too large or could not be uploaded is told so in the confirmation.
 
 Each submitted attachment id is resolved against the interaction's resolved attachments before it is used, so an id the bot cannot vouch for — or one whose URL is missing or not HTTPS — is dropped rather than linked blindly. The destination is wrapped in `<>`, so a file named `a)b.png` cannot close the Markdown link early. Non-HTTPS URLs are dropped outright, so a crafted value cannot smuggle a `javascript:` or `data:` link into a ticket staff read.
 
 `FileUpload` is component type 19, new enough that a Discord client which does not understand it rejects the whole modal — taking the working text-only flow down with it. It is therefore behind `FEEDBACK_ALLOW_UPLOADS`, which **defaults to on**. If `/feedback` ever stops opening its modal, set the flag to `false` and redeploy: feedback goes back to text-only with no code change.
 
-Confirmation is ephemeral and quotes the issue number (`#412`), not the URL. The repo is private, so a player following the link would only meet a `403`; staff correlate by number.
+Confirmation is ephemeral and quotes the Linear identifier (`ACI-412`), not the URL. Linear is private to the workspace, so a player following the link would only meet an access error; staff correlate by identifier.
 
-### Authentication
+### Linear authentication and setup
 
-A **GitHub App** files the reports, not a personal token: the app belongs to the studio rather than to whoever set it up, so it survives staff turnover and nothing expires on a calendar.
+A Linear **personal API key** files the reports. Linear keys authenticate as `Authorization: <key>` — no `Bearer` prefix. The key needs permission to create/update issues and create comments in the target team (Linear also uses those permissions for `fileUpload`); label creation is optional and only affects taxonomy, not whether a report is filed.
 
-The app's private key never calls the API. It signs a short-lived RS256 JWT, which GitHub exchanges for an **installation access token** scoped to the one repository — and that token is what posts the issue. It is cached until shortly before it expires, so a busy minute does not mint one token per report. Failures are never cached, so fixing the app and retrying works immediately.
+Copy IDs in Linear with `Cmd/Ctrl+K` → **Copy model UUID** while viewing the target team and its **Triage** workflow state, then set:
 
-Creating the app:
+- `LINEAR_API_KEY` — the personal API key.
+- `LINEAR_TEAM_ID` — UUID of the team that receives feedback.
+- `LINEAR_TRIAGE_STATE_ID` — UUID of that team's Triage workflow state.
 
-1. Settings → Developer settings → **GitHub Apps** → New GitHub App
-2. Any name and description; set the Homepage URL to `https://dungeonblitzr.theminesa.studio`
-3. Under **Repository permissions**, set **Issues → Read and write** and **Contents → Read and write** (Contents is what stores uploaded screenshots and videos on the attachment branch). Changing permissions on an existing app needs the new permission **accepted on the installation** (Settings → Integrations → GitHub Apps → Review request) before it takes effect.
-4. Under **Where can this app be installed?**, choose *Only on repositories owned by* `theminesastudios`
-5. Create the app, then **Generate a private key** and download the `.pem`
-6. **Install App** on `private-dungeon-blitz-r`, and copy the installation ID from the URL
+Optional feedback settings:
 
-This is deliberately separate from `GITHUB_TOKEN`, which backs the sponsor and contributor lookups: one credential cannot read sponsorship data and write issues.
-
-### Environment
-
-- `GITHUB_APP_ID` — the app's client ID (Settings → your app).
-- `GITHUB_APP_INSTALLATION_ID` — from the install confirmation URL.
-- `GITHUB_APP_PRIVATE_KEY` — the downloaded `.pem` contents. A dashboard field is one line, so paste it with `\n` escapes (or real newlines); the bot normalises both, and strips stray wrapping quotes. A key it cannot parse is reported as a setup error rather than failing silently.
-- `GITHUB_ISSUES_REPO_OWNER` / `GITHUB_ISSUES_REPO_NAME` — optional, default `theminesastudios` / `private-dungeon-blitz-r`.
+- `FEEDBACK_TRACKER` — optional, default `linear`. Set `github` to use the legacy GitHub tracker.
+- `LINEAR_MAX_ATTACHMENT_BYTES` — optional, default `10485760` (10 MB). Set this to the upload cap of the Linear plan/workspace if it differs; files over it are refused before download and called out in the issue.
+- `FEEDBACK_GAME_VERSION` / `FEEDBACK_GAME_PLATFORM` — optional static metadata copied into each report when the deployment knows them.
 - `FEEDBACK_COOLDOWN_MS` — optional, default 10 minutes. A malformed or negative value falls back to the default rather than disabling the guard; set `0` deliberately to lift it. `BUG_REPORT_COOLDOWN_MS` is still read as a legacy fallback.
 - `FEEDBACK_ALLOW_UPLOADS` — optional, default on. Set `false` to drop the screenshot upload from the modal; see [Screenshots and videos](#screenshots-and-videos) for why the escape hatch exists. `BUG_REPORT_ALLOW_UPLOADS` is still read as a legacy fallback.
-- `FEEDBACK_ATTACHMENT_BRANCH` — optional, default `bug-report-attachments`. The tracker branch uploaded files are committed to. `BUG_REPORT_ATTACHMENT_BRANCH` is still read as a legacy fallback.
 
-Missing or unusable app credentials make the command reply "Feedback is not set up on the bot right now". A `404` from the token endpoint almost always means the app is not installed on the repository, or the installation ID is stale after a reinstall.
+Missing or unusable Linear configuration makes the command reply "Feedback is not set up on the bot right now". API and upload failures are retried before the player is told the tracker could not be reached.
+
+### GitHub rollback
+
+The previous GitHub implementation remains behind `FEEDBACK_TRACKER=github`. It uses the existing GitHub App credentials (`GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`) and commits attachments to `FEEDBACK_ATTACHMENT_BRANCH` (default `bug-report-attachments`) in `GITHUB_ISSUES_REPO_OWNER`/`GITHUB_ISSUES_REPO_NAME` (default `theminesastudios`/`private-dungeon-blitz-r`). Those variables are only needed for the rollback path and are not part of the Linear setup.
 
 Cooldowns live in the `bugReports` collection of the profile database (`PROFILE_MONGODB_DB_NAME`, default `minidb`), keyed by Discord ID, alongside a short history of what that player filed; the collection keeps its original name so existing cooldowns carry over. A cooldown lookup that fails **allows** the feedback and logs — a database outage must not take player feedback down with it.
 
