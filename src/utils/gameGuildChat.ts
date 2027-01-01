@@ -1,19 +1,18 @@
 /**
  * The Discord channel an in-game guild's chat is linked to, for `/lobby guild`.
  *
- * Guild chat works the way lobby chat does (Discord "Linked Channels"): the game
- * server keeps a Discord lobby for the guild, linked to the channel, and each
- * member's launcher talks in that lobby as the member — their lines land in the
- * channel under their own name, and the channel's messages reach the guild in
- * game tagged `[Discord]`. Officer chat never leaves the game.
+ * The game server carries the chat itself: a member's line is posted in the
+ * channel through a webhook, under their character's name, and what people write
+ * in the channel reaches the guild in game tagged `[Discord]`. That works for
+ * everyone, however they play (browser, Discord Activity, launcher). Officer chat
+ * never leaves the game.
  *
- * `POST /api/admin/guild-chat` makes the guild's lobby and gives the Guild Master
- * `CanLinkLobby` in it. Discord lets only a user link a lobby to a channel, not
- * a bot, and the channel is in the caller's own server, so the link is finished
- * by the Guild Master's launcher: the link answers `status: "pending"` until the
- * Guild Master opens the game from the launcher, then `"linked"`. Which channel is
- * linkable is checked here, with Discord, before the server is asked; the server
- * checks it again.
+ * `POST /api/admin/guild-chat` links the channel, and the link is live at once
+ * (`relay: true`). A link made before the relay has a Discord lobby instead
+ * (`relay` false or absent), which only members on the launcher speak through;
+ * running `/lobby guild #channel` again replaces it. Which channel is linkable is
+ * checked here, with Discord, before the server is asked; the server checks it
+ * again, and that the bot has the permissions it needs there.
  *
  * Who may link is settled here and on the game server: the command reads the
  * caller's save and only sends the name of the in-game guild one of their
@@ -34,11 +33,11 @@ const DISCORD_API_BASE = "https://discord.com/api/v10";
 /** A channel read must not hold an interaction open while Discord stalls. */
 const DISCORD_READ_TIMEOUT_MS = 6_000;
 
-/** The only channel type Discord links to a lobby: `ChannelType.GuildText`. */
+/** The only channel type guild chat links to: `ChannelType.GuildText`. */
 const GUILD_TEXT_CHANNEL_TYPE = 0;
 
 /**
- * The game server checks the channel and makes the guild's lobby with Discord
+ * The game server checks the channel and makes its webhook with Discord
  * before it answers, so a link takes longer than the other admin routes.
  */
 const GUILD_CHAT_LINK_TIMEOUT_MS = 20_000;
@@ -51,13 +50,20 @@ export type GuildChatLink = {
 	channelName: string | null;
 	updatedAt: string;
 	updatedBy: string | null;
-	/** The guild's Discord lobby on the game server. */
+	/** The guild's Discord lobby, for a link made before the relay. */
 	lobbyId: string | null;
 	/**
 	 * `pending` until the Guild Master's launcher links the lobby to the channel;
 	 * null from a game server too old to report it.
 	 */
 	status: "linked" | "pending" | null;
+	/** The game server carries the chat itself; false for an older link or server. */
+	relay: boolean;
+	/**
+	 * Whether Discord lets the bot read the channel's text (the Message Content
+	 * intent); null when unknown.
+	 */
+	readsChannel: boolean | null;
 };
 
 export type GuildChatLinkResult =
@@ -94,6 +100,8 @@ function parseGuildChatLink(raw: unknown): GuildChatLink | null {
 		updatedBy: optionalString(record.updatedBy ?? record.updated_by ?? record.requestedBy),
 		lobbyId: optionalString(record.lobbyId ?? record.lobby_id),
 		status: parseLinkStatus(record.status),
+		relay: record.relay === true,
+		readsChannel: typeof record.readsChannel === "boolean" ? record.readsChannel : null,
 	};
 }
 
@@ -208,7 +216,7 @@ export type GuildChatChannelCheck =
 	| { ok: false; reason: string };
 
 /**
- * Confirms the channel is one Discord links to a lobby: a text channel in the
+ * Confirms the channel is one guild chat can be linked to: a text channel in the
  * guild the command was run in, that the bot can see, and not age-restricted.
  * Discord answers `404` both for an id that does not exist and for one the bot
  * cannot see, so the reason names both rather than claiming the id is wrong.
@@ -284,7 +292,7 @@ export async function checkGuildChatChannel(
 		return {
 			ok: false,
 			reason:
-				"That channel is marked age-restricted, and Discord does not allow an age-restricted channel to be linked to a lobby. Link a channel that is not age-restricted.",
+				"That channel is marked age-restricted, and guild chat cannot be linked to an age-restricted channel. Link a channel that is not age-restricted.",
 		};
 	}
 

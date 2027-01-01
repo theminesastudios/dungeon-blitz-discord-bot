@@ -7,11 +7,11 @@ import {
 import { buildGuildChatResultEmbed } from "../src/commands/guild-chat.js";
 
 /*
- * Guild chat is a Discord lobby linked to the guild's channel, like lobby chat.
- * Worth pinning: a channel Discord cannot link to a lobby (age-restricted, not a
- * text channel, another server) is refused before the game server is asked; the
- * game server's `lobbyId` and `status` are read; and a new link reads as pending
- * on the Guild Master's launcher, never as live, until the server says linked.
+ * The game server carries a linked guild's chat itself, without the launcher.
+ * Worth pinning: a channel that cannot be linked (age-restricted, not a text
+ * channel, another server) is refused before the game server is asked; the game
+ * server's `status`, `relay` and `readsChannel` are read; a live link never
+ * mentions needing the launcher; and a link that is not live never claims to be.
  */
 
 const GUILD = "Dragon Slayers";
@@ -70,7 +70,7 @@ try {
 	assert.equal(ok.ok, true, "a plain text channel of this server is linkable");
 	const nsfw = await checkGuildChatChannel("1400000000000000003", { guildId: SERVER });
 	assert.equal(nsfw.ok, false);
-	assert.match(!nsfw.ok ? nsfw.reason : "", /age-restricted/, "Discord does not link an age-restricted channel");
+	assert.match(!nsfw.ok ? nsfw.reason : "", /age-restricted/, "not an age-restricted channel");
 	assert.equal((await checkGuildChatChannel("1400000000000000004", { guildId: SERVER })).ok, false, "not a voice channel");
 	assert.equal((await checkGuildChatChannel("1400000000000000005", { guildId: SERVER })).ok, false, "not another server's channel");
 	assert.equal((await checkGuildChatChannel("1400000000000000009", { guildId: SERVER })).ok, false, "not one the bot cannot see");
@@ -97,13 +97,13 @@ try {
 	assert.equal(sent!.auth, "Bearer test-secret");
 	assert.equal(sent!.body.requestedBy, "Neo (<@123456789012345678>)", "the server checks the Guild Master named here");
 
-	// A pending link says what it waits for, and does not claim the channel is live.
+	// An older game server's pending link does not claim the channel is live.
 	const pendingEmbed = buildGuildChatResultEmbed(GUILD, result, { channelId: CHANNEL });
-	assert.match(pendingEmbed.description ?? "", /launcher/, "a pending link names the Guild Master's launcher");
-	assert.match(pendingEmbed.description ?? "", /Until then nothing reaches the channel/);
+	assert.match(pendingEmbed.description ?? "", /older version/, "the reply says the game server is behind");
+	assert.match(pendingEmbed.description ?? "", /nothing reaches the channel/);
 	assert.ok(
-		JSON.stringify(pendingEmbed).includes("Pending"),
-		"the Status field reads pending",
+		!JSON.stringify(pendingEmbed.fields).includes('"Linked"'),
+		"the Status field does not read linked",
 	);
 	assert.equal(pendingEmbed.title, "Guild chat link pending", "and the headline does not claim it is linked");
 
@@ -118,12 +118,28 @@ try {
 
 	const linkedEmbed = buildGuildChatResultEmbed(
 		GUILD,
+		{ outcome: "stored", links: parseGuildChatLinks({ links: [row({ status: "linked", lobbyId: null, relay: true, readsChannel: true })] }) },
+		{ channelId: CHANNEL },
+	);
+	assert.match(linkedEmbed.description ?? "", /under their character's name/, "a linked one says how the channel works");
+	assert.match(linkedEmbed.description ?? "", /browser, Discord or launcher/, "and that it works everywhere");
+	assert.doesNotMatch(linkedEmbed.description ?? "", /Message Content/);
+	assert.match(linkedEmbed.description ?? "", /Officer chat stays in game/);
+	assert.equal(linkedEmbed.title, "Guild chat linked");
+
+	const oneWayEmbed = buildGuildChatResultEmbed(
+		GUILD,
+		{ outcome: "stored", links: parseGuildChatLinks({ links: [row({ status: "linked", relay: true, readsChannel: false })] }) },
+		{ channelId: CHANNEL },
+	);
+	assert.match(oneWayEmbed.description ?? "", /Message Content intent/, "a bot that cannot read the channel says so");
+
+	const oldEmbed = buildGuildChatResultEmbed(
+		GUILD,
 		{ outcome: "stored", links: parseGuildChatLinks({ links: [row({ status: "linked" })] }) },
 		{ channelId: CHANNEL },
 	);
-	assert.match(linkedEmbed.description ?? "", /talk there as themselves/, "a linked one says how the channel works");
-	assert.match(linkedEmbed.description ?? "", /Officer chat stays in game/);
-	assert.equal(linkedEmbed.title, "Guild chat linked");
+	assert.match(oldEmbed.description ?? "", /Run `\/lobby guild` with the channel again/, "an older link says how to move off the launcher");
 
 	const unlinkedEmbed = buildGuildChatResultEmbed(GUILD, { outcome: "stored", links: [] }, { channelId: null });
 	assert.equal(unlinkedEmbed.title, "Guild chat unlinked");
@@ -137,4 +153,4 @@ try {
 	else process.env.DISCORD_BOT_TOKEN = originalBotToken;
 }
 
-console.log("guild chat: channel checks, lobby status and pending replies hold");
+console.log("guild chat: channel checks, link state and replies hold");
