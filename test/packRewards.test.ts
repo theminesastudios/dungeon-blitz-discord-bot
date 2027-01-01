@@ -159,10 +159,11 @@ for (let roll = 0; roll < 50; roll += 1) {
 }
 
 // Banners are served from the bot's own production host, one file per pack (tiers share their group's).
+// Cloudflare serves `public/` as the site root (`wrangler.jsonc` assets), so the URL has no `/public`.
 for (const pack of SPONSOR_PACKS) {
 	const file = pack.group ?? pack.id;
 	assert.ok(existsSync(`public/assets/packs/${file}.png`), `public/assets/packs/${file}.png exists`);
-	assert.match(pack.imageUrl, new RegExp(`^https://[^/]+/public/assets/packs/${file}\\.png$`));
+	assert.match(pack.imageUrl, new RegExp(`^https://[^/]+/assets/packs/${file}\\.png$`));
 }
 
 // Kit and Key & Chest prices match their banners.
