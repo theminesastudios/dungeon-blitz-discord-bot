@@ -3,6 +3,7 @@ import interactionsHandler from "../api/interactions.js";
 import indexHandler from "../api/index.js";
 import discordOAuthCallbackHandler from "../api/discord-oauth-callback.js";
 import discordLinkCallbackHandler from "../api/discord/link/callback.js";
+import installHandler from "../api/install.js";
 import gameHealthHandler from "../api/game-health.js";
 import gameLogHandler from "../api/game-log.js";
 import mongoHealthHandler from "../api/mongo-health.js";
@@ -20,6 +21,7 @@ const MAX_LEGACY_BODY_BYTES = 64 * 1024;
 const legacyRoutes: Record<string, LegacyHandler> = {
 	"/": indexHandler,
 	"/api/index": indexHandler,
+	"/install": installHandler,
 	"/api/discord-linked-roles/connect": indexHandler,
 	"/api/discord-oauth-callback": discordOAuthCallbackHandler,
 	"/api/discord/link/callback": discordLinkCallbackHandler,

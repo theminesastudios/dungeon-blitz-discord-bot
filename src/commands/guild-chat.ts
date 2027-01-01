@@ -28,14 +28,12 @@ import { parseLobbyChatArgument } from "../utils/gameLobbyChat.js";
  *   /lobby guild #guild-chat  — link the guild's chat to that channel
  *   /lobby guild none         — unlink
  *
- * A link is a Discord lobby for the guild, linked to the channel the way lobby
- * chat's lobby is: members who play from the launcher talk in the channel as
- * themselves, and the channel's messages reach the guild in game tagged
- * `[Discord]`. Discord lets only a user link a lobby, so a new link is pending
- * until the Guild Master opens the game from the launcher, signed in with this
- * Discord account. A channel is checked against Discord before the server is
- * asked: a text channel in this server that the bot can see and that is not
- * age-restricted.
+ * The game server carries the chat both ways, so a link is live at once for
+ * everyone, in the browser, the Discord Activity or the launcher: members' lines
+ * appear in the channel under their character's name, and the channel's messages
+ * reach the guild in game tagged `[Discord]`. A channel is checked against Discord
+ * before the server is asked: a text channel in this server that the bot can see
+ * and that is not age-restricted.
  */
 
 const LINKED_COLOR = 0x2ecc71;
@@ -51,13 +49,26 @@ const UNKNOWN_COLOR = 0xf1c40f;
 const IN_GAME_ACCESS_WARNING =
 	"That channel has role or member restrictions in Discord. Those apply in the Discord client only — every member of the guild reads and writes it in game, whatever the channel is set to.";
 
-/** What a pending link is waiting for, said where the reply shows one. */
-const PENDING_LINK_NOTE =
-	"Waiting for the Guild Master: open Dungeon Blitz from the launcher, signed in with this Discord account, and the launcher links the guild's lobby to the channel. Until then nothing reaches the channel.";
+/** What a live link does. */
+const LINKED_NOTE =
+	"Members' guild chat appears there under their character's name, and messages written there reach the guild in game tagged `[Discord]`. It works wherever they play: browser, Discord or launcher. Officer chat stays in game.";
+
+/** A link made before the game server carried guild chat itself. */
+const OLD_LINK_NOTE =
+	"This link was made the old way, which needs the launcher. Run `/lobby guild` with the channel again to make it work for everyone, without the launcher.";
+
+/** Discord withholds the channel's text from the bot, so only the game's half works. */
+const ONE_WAY_NOTE =
+	"Only game → Discord works right now: the bot is not allowed to read messages. The Dungeon Blitz team has to turn on the bot's Message Content intent.";
+
+function linkNote(link: GuildChatLink): string {
+	if (!link.relay) return link.status ? OLD_LINK_NOTE : "";
+	return link.readsChannel === false ? `${LINKED_NOTE}\n\n${ONE_WAY_NOTE}` : LINKED_NOTE;
+}
 
 function statusLabel(link: GuildChatLink | null): string {
 	if (!link?.channelId) return "Not linked";
-	if (link.status === "pending") return "Pending — the Guild Master's launcher links it";
+	if (link.status === "pending") return "Needs to be linked again";
 	if (link.status === "linked") return "Linked";
 	return "Stored";
 }
@@ -121,12 +132,13 @@ export function buildGuildChatResultEmbed(
 		const unlinked = options.channelId === null || (options.channelId === undefined && !link);
 		const pending = !unlinked && link?.status === "pending";
 		const description = unlinked
-			? `${guildName}'s chat is no longer linked to a Discord channel; its Discord lobby was removed.`
+			? `${guildName}'s chat is no longer linked to a Discord channel; nothing said on either side is carried over any more.`
 			: pending
-				? `${guildName} has a Discord lobby for <#${link!.channelId}>. ${PENDING_LINK_NOTE}`
+				? // A game server from before the relay: it stored the link, but nothing is carried yet.
+					`The game server stored <#${link!.channelId}> for ${guildName}'s chat, but it is still an older version that needs the launcher to finish the link. Until it is updated nothing reaches the channel.`
 				: link?.status === "linked"
-					? `${guildName}'s chat is linked to <#${link.channelId}>: members who play from the launcher talk there as themselves, and the channel's messages reach the guild in game tagged \`[Discord]\`. Officer chat stays in game.`
-					: // A game server too old to report the lobby's state: say only what it stored.
+					? `${guildName}'s chat is linked to <#${link.channelId}>. ${linkNote(link)}`
+					: // A game server too old to report the link's state: say only what it stored.
 						`The game server stored <#${link!.channelId}> for ${guildName}'s chat.`;
 		return buildGuildChatStateEmbed(guildName, link, {
 			title: unlinked
@@ -228,11 +240,9 @@ export async function handleGuildChat(interaction: CommandInteraction) {
 				embeds: [
 					buildGuildChatStateEmbed(guildName, link, {
 						title: "Linked guild chat channel",
-						...(link
-							? link.status === "pending"
-								? { description: PENDING_LINK_NOTE }
-								: {}
-							: { description: "Link a channel and members who play from the launcher talk there as themselves, both ways." }),
+						description: link
+							? linkNote(link)
+							: "Link a channel to carry the guild's chat there and back. Nobody needs the launcher.",
 					}),
 				],
 			});
