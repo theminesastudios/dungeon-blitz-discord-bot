@@ -17,7 +17,9 @@ export type SponsorEventKind =
 	| "one-time"
 	| "payment"
 	| "prorated-upgrade"
-	| "refund";
+	| "refund"
+	/** What GitHub says the sponsor has paid in total, beyond what the activity log accounts for. */
+	| "paid-total-top-up";
 
 export type SponsorEvent = {
 	atMs: number;
@@ -78,7 +80,9 @@ type RunningGithubSponsorship = {
  * ledger, so a monthly sponsorship is charged on its start day and every month after it until
  * it is cancelled. An upgrade is effective immediately and is credited as the prorated tier
  * difference until the next modeled billing date; a downgrade moves no money and only lowers
- * later renewal projections. A one-time sponsorship is one payment.
+ * later renewal projections. A one-time sponsorship is one payment. A one-time sponsor who
+ * switches to a monthly tier keeps the same sponsorship, so GitHub can log it as a tier change and
+ * not as a new sponsorship; that tier change starts the monthly sponsorship.
  */
 export function githubEventsFromActivities(
 	activities: GithubSponsorActivity[],
@@ -126,6 +130,27 @@ export function githubEventsFromActivities(
 		running = null;
 	};
 
+	const startMonthly = (atMs: number, cents: number, tierName: string | null) => {
+		close(atMs);
+		events.push({
+			atMs,
+			source: "github",
+			kind: everSubscribed ? "resubscribed" : "subscribed",
+			cents: 0,
+			tierName,
+		});
+		events.push({ atMs, source: "github", kind: "payment", cents, tierName });
+		everSubscribed = true;
+		running = {
+			startMs: atMs,
+			cycleStartMs: atMs,
+			nextChargeMs: monthlyChargeAt(atMs, 1),
+			nextMonthIndex: 1,
+			cents,
+			tierName,
+		};
+	};
+
 	for (const activity of sorted) {
 		const tier = activity.tier;
 		const tierName = tier?.name ?? null;
@@ -136,24 +161,7 @@ export function githubEventsFromActivities(
 					events.push({ atMs: activity.atMs, source: "github", kind: "one-time", cents, tierName });
 					break;
 				}
-				close(activity.atMs);
-				events.push({
-					atMs: activity.atMs,
-					source: "github",
-					kind: everSubscribed ? "resubscribed" : "subscribed",
-					cents: 0,
-					tierName,
-				});
-				events.push({ atMs: activity.atMs, source: "github", kind: "payment", cents, tierName });
-				everSubscribed = true;
-				running = {
-					startMs: activity.atMs,
-					cycleStartMs: activity.atMs,
-					nextChargeMs: monthlyChargeAt(activity.atMs, 1),
-					nextMonthIndex: 1,
-					cents,
-					tierName,
-				};
+				startMonthly(activity.atMs, cents, tierName);
 				break;
 			case "CANCELLED_SPONSORSHIP":
 				if (tier?.isOneTime) break;
@@ -161,7 +169,12 @@ export function githubEventsFromActivities(
 				events.push({ atMs: activity.atMs, source: "github", kind: "cancelled", cents: 0, tierName });
 				break;
 			case "TIER_CHANGE":
-				if (!running || tier?.isOneTime) break;
+				if (!tier || tier.isOneTime) break;
+				if (!running) {
+					// From a one-time tier to a monthly one: the monthly sponsorship starts here.
+					startMonthly(activity.atMs, cents, tierName);
+					break;
+				}
 				flushDueCharges(activity.atMs);
 				if (!running) break;
 				events.push({ atMs: activity.atMs, source: "github", kind: "tier-change", cents: 0, tierName });
@@ -185,6 +198,21 @@ export function githubEventsFromActivities(
 	}
 	close(nowMs + 1);
 	return events.filter((event) => event.atMs <= nowMs);
+}
+
+/**
+ * The activity log only lets us model GitHub's charges: GitHub bills on the sponsor's own account
+ * billing date and charges upgrades by its own proration, so the model can fall short of what the
+ * sponsor really paid. GitHub's per-sponsor lifetime total is the real amount, so when it is higher
+ * the difference is credited as one top-up. It never lowers the modeled total, because modeled
+ * credit may already have been spent on packs.
+ */
+export function withGithubPaidTotal(events: SponsorEvent[], paidCents: number | null, atMs: number): SponsorEvent[] {
+	if (paidCents === null || !Number.isFinite(paidCents)) return events;
+	const modeledCents = events.filter((event) => event.source === "github").reduce((sum, event) => sum + event.cents, 0);
+	const missingCents = Math.round(paidCents) - modeledCents;
+	if (missingCents <= 0) return events;
+	return [...events, { atMs, source: "github", kind: "paid-total-top-up", cents: missingCents, tierName: null }];
 }
 
 /**
@@ -273,7 +301,7 @@ export function buildSponsorHistory(events: SponsorEvent[], nowMs: number): Spon
 	const sorted = [...events].sort((a, b) => a.atMs - b.atMs);
 	const totalCents = Math.max(0, sorted.reduce((sum, event) => sum + event.cents, 0));
 	const active = (["github", "patreon"] as const).some((source) => {
-		const last = sorted.filter((event) => event.source === source && event.kind !== "payment" && event.kind !== "prorated-upgrade" && event.kind !== "refund" && event.kind !== "one-time").at(-1);
+		const last = sorted.filter((event) => event.source === source && event.kind !== "payment" && event.kind !== "prorated-upgrade" && event.kind !== "refund" && event.kind !== "one-time" && event.kind !== "paid-total-top-up").at(-1);
 		return last !== undefined && last.kind !== "cancelled";
 	});
 	return { events: sorted, totalCents, active, fetchedAtMs: nowMs };
@@ -311,6 +339,8 @@ function eventLine(event: SponsorEvent): string {
 			return `- ${day}: prorated upgrade ${dollars(event.cents)} on ${source} · +${sigils(event.cents)}`;
 		case "refund":
 			return `- ${day}: refund ${dollars(event.cents)} on ${source} · −${sigils(event.cents)}`;
+		case "paid-total-top-up":
+			return `- ${day}: ${dollars(event.cents)} more paid on ${source} than its activity log shows · +${sigils(event.cents)}`;
 	}
 }
 
@@ -390,6 +420,10 @@ function githubSnapshotKey(): string {
 	return `system:sponsor-history:github-activities:${snapshotConfigHash(githubTargets().join(","))}`;
 }
 
+function githubPaidTotalsSnapshotKey(): string {
+	return `system:sponsor-history:github-paid-totals:${snapshotConfigHash(githubTargets().join(","))}`;
+}
+
 function patreonSnapshotKey(): string {
 	const campaign = process.env.PATREON_CAMPAIGN_ID?.trim() ?? "";
 	return `system:sponsor-history:patreon-members:${snapshotConfigHash(campaign)}`;
@@ -463,6 +497,15 @@ function isGithubActivity(value: unknown): value is GithubSponsorActivity {
 	if (!value || typeof value !== "object") return false;
 	const record = value as Record<string, unknown>;
 	return typeof record.action === "string" && typeof record.timestamp === "string" && typeof record.sponsorLogin === "string";
+}
+
+/** What one sponsor has paid one sponsored account in total, as GitHub counts it. */
+export type GithubPaidTotal = { sponsorLogin: string; sponsorableLogin: string; amountInCents: number };
+
+function isGithubPaidTotal(value: unknown): value is GithubPaidTotal {
+	if (!value || typeof value !== "object") return false;
+	const record = value as Record<string, unknown>;
+	return typeof record.sponsorLogin === "string" && typeof record.sponsorableLogin === "string" && typeof record.amountInCents === "number";
 }
 
 function isPatreonMember(value: unknown): value is PatreonMember {
@@ -561,6 +604,80 @@ async function fetchAllGithubActivitiesLive(): Promise<GithubSponsorActivity[]> 
 	return activities;
 }
 
+let githubPaidTotalsCache: SponsorSourceSnapshot<GithubPaidTotal> | null = null;
+
+/** What each sponsor has paid the sponsored accounts in total, shared like the activity log. */
+async function fetchGithubPaidTotals(): Promise<SponsorSourceResult<GithubPaidTotal>> {
+	return cachedSponsorSource({
+		key: githubPaidTotalsSnapshotKey(),
+		memory: githubPaidTotalsCache,
+		valid: isGithubPaidTotal,
+		setMemory: (snapshot) => { githubPaidTotalsCache = snapshot; },
+		fetchFresh: fetchGithubPaidTotalsLive,
+	});
+}
+
+/** The live read of GitHub's per-sponsor lifetime totals. Needs a token of the sponsored account. */
+async function fetchGithubPaidTotalsLive(): Promise<GithubPaidTotal[]> {
+	const token = process.env.GITHUB_TOKEN?.trim();
+	if (!token) throw new Error("GITHUB_TOKEN is not set");
+	const query = `
+		query SponsorPaidTotals($login: String!, $cursor: String) {
+			repositoryOwner(login: $login) {
+				... on Sponsorable {
+					lifetimeReceivedSponsorshipValues(first: 100, after: $cursor) {
+						pageInfo { hasNextPage endCursor }
+						nodes {
+							amountInCents
+							sponsor { ... on User { login } ... on Organization { login } }
+						}
+					}
+				}
+			}
+		}
+	`;
+	const totals: GithubPaidTotal[] = [];
+	for (const login of githubTargets()) {
+		let cursor: string | null = null;
+		for (let page = 0; page < 50; page += 1) {
+			const response = await fetch(GITHUB_GRAPHQL_URL, {
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${token}`,
+					"Content-Type": "application/json",
+					"User-Agent": "dungeon-blitz-discord-bot",
+				},
+				signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+				body: JSON.stringify({ query, variables: { login, cursor } }),
+			});
+			if (!response.ok) throw new Error(`GitHub sponsor totals request failed (${response.status})`);
+			const payload = (await response.json()) as {
+				data?: {
+					repositoryOwner?: {
+						lifetimeReceivedSponsorshipValues?: {
+							pageInfo: { hasNextPage: boolean; endCursor: string | null };
+							nodes: Array<{ amountInCents: number; sponsor: { login?: string } | null } | null>;
+						};
+					} | null;
+				};
+				errors?: Array<{ message: string }>;
+			};
+			if (payload.errors?.length) throw new Error(payload.errors.map((error) => error.message).join(", "));
+			const connection = payload.data?.repositoryOwner?.lifetimeReceivedSponsorshipValues;
+			for (const node of connection?.nodes ?? []) {
+				if (!node?.sponsor?.login || !Number.isFinite(node.amountInCents)) continue;
+				totals.push({
+					sponsorLogin: node.sponsor.login.toLowerCase(),
+					sponsorableLogin: login.toLowerCase(),
+					amountInCents: Math.round(node.amountInCents),
+				});
+			}
+			if (!connection?.pageInfo.hasNextPage || !connection.pageInfo.endCursor) break;
+			cursor = connection.pageInfo.endCursor;
+		}
+	}
+	return totals;
+}
 
 /**
  * Forces both shared sponsor-source snapshots forward. The scheduled sync uses this so
@@ -568,6 +685,7 @@ async function fetchAllGithubActivitiesLive(): Promise<GithubSponsorActivity[]> 
  */
 export async function refreshSponsorHistoryCaches(): Promise<{
 	githubActivities: number;
+	githubPaidTotals: number;
 	patreonMembers: number;
 	errors: string[];
 }> {
@@ -599,18 +717,48 @@ export async function refreshSponsorHistoryCaches(): Promise<{
 			return 0;
 		}
 	};
-	const [githubActivities, patreonMembers] = await Promise.all([refreshGithub(), refreshPatreon()]);
-	return { githubActivities, patreonMembers, errors };
+	const refreshGithubPaidTotals = async (): Promise<number> => {
+		try {
+			const entries = await fetchGithubPaidTotalsLive();
+			githubPaidTotalsCache = { fetchedAtMs: Date.now(), entries };
+			if (!(await savePersistedSnapshot(githubPaidTotalsSnapshotKey(), entries))) {
+				throw new Error("shared snapshot storage failed");
+			}
+			return entries.length;
+		} catch (error) {
+			errors.push(`GitHub paid totals: ${error instanceof Error ? error.message : String(error)}`);
+			return 0;
+		}
+	};
+	const [githubActivities, githubPaidTotals, patreonMembers] = await Promise.all([
+		refreshGithub(),
+		refreshGithubPaidTotals(),
+		refreshPatreon(),
+	]);
+	return { githubActivities, githubPaidTotals, patreonMembers, errors };
 }
 
 export async function fetchGithubSponsorEvents(githubUsername: string, nowMs = Date.now()): Promise<SponsorEvent[]> {
 	const login = githubUsername.trim().toLowerCase();
-	const source = await fetchAllGithubActivities();
+	const [source, paidTotals] = await Promise.all([
+		fetchAllGithubActivities(),
+		// The lifetime totals only ever add credit, so when they cannot be read the modeled
+		// history stands on its own, as it did before they were read.
+		fetchGithubPaidTotals().catch((error) => {
+			console.warn("[sponsorHistory] GitHub paid totals unavailable:", error);
+			return null;
+		}),
+	]);
 	const activities = source.entries.filter((activity) => activity.sponsorLogin === login);
 	// Monthly renewals are projected from the activity log, so a stale fallback may only
 	// project through the moment that log was read; extending it to today would invent
 	// payments GitHub never confirmed.
-	return githubEventsFromActivities(activities, Math.min(nowMs, source.fetchedAtMs));
+	const atMs = Math.min(nowMs, source.fetchedAtMs);
+	const events = githubEventsFromActivities(activities, atMs);
+	const paidCents = paidTotals
+		? paidTotals.entries.filter((total) => total.sponsorLogin === login).reduce((sum, total) => sum + total.amountInCents, 0)
+		: null;
+	return withGithubPaidTotal(events, paidCents, atMs);
 }
 
 type PatreonMember = { discordId: string | null; pledges: PatreonPledgeEvent[] };

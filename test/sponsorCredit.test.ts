@@ -7,6 +7,7 @@ import {
 	formatSponsorHistory,
 	githubEventsFromActivities,
 	patreonEventsFromPledges,
+	withGithubPaidTotal,
 	type GithubSponsorActivity,
 } from "../src/utils/sponsorHistory.js";
 import { getDirectSponsorMatch } from "../src/utils/githubSponsorDirect.js";
@@ -78,6 +79,39 @@ const multiRecipient = githubEventsFromActivities(
 );
 assert.equal(multiRecipient.find((event) => event.kind === "prorated-upgrade")?.cents, 1_097);
 assert.equal(buildSponsorHistory(multiRecipient, multiRecipientNow).totalCents, 500 + 1_097 + 2_500 + 1_000);
+
+// A one-time sponsor who switches to a monthly tier keeps the same sponsorship, so GitHub can log
+// the switch as a tier change. Regression: such a tier change was dropped because no monthly
+// sponsorship was running, and so was every later upgrade. $20 once on 1 Mar, monthly $5 from
+// 1 Apr (a 30-day cycle), upgraded to $25 on 16 Apr, read on 1 Jun.
+const oneTimeThenMonthly = githubEventsFromActivities(
+	[
+		activity("NEW_SPONSORSHIP", "2026-03-01T00:00:00Z", { monthlyPriceInCents: 2_000, isOneTime: true, name: "$20 one-time" }),
+		activity("TIER_CHANGE", "2026-04-01T00:00:00Z", monthly(500)),
+		activity("TIER_CHANGE", "2026-04-16T00:00:00Z", monthly(2_500)),
+	],
+	now,
+);
+assert.deepEqual(
+	oneTimeThenMonthly.map((event) => event.kind),
+	["one-time", "subscribed", "payment", "tier-change", "prorated-upgrade", "payment", "payment"],
+);
+assert.equal(oneTimeThenMonthly.find((event) => event.kind === "prorated-upgrade")?.cents, 1_000, "half of the $20 difference for half of April");
+const oneTimeThenMonthlyHistory = buildSponsorHistory(oneTimeThenMonthly, now);
+assert.equal(oneTimeThenMonthlyHistory.totalCents, 2_000 + 500 + 1_000 + 2_500 + 2_500, "one-time, 1 Apr at $5, prorated upgrade, May and Jun at $25");
+assert.equal(oneTimeThenMonthlyHistory.active, true);
+
+// GitHub's own lifetime total tops up what the activity model misses (GitHub bills on the
+// sponsor's account billing date and prorates upgrades itself), and never lowers it.
+const modeled = githubEventsFromActivities([activity("NEW_SPONSORSHIP", "2026-05-10T00:00:00Z", monthly(500))], now);
+const topUpAt = Date.parse("2026-05-31T00:00:00Z");
+const toppedUp = withGithubPaidTotal(modeled, 1_800, topUpAt);
+assert.equal(buildSponsorHistory(toppedUp, now).totalCents, 1_800);
+assert.deepEqual(toppedUp.at(-1), { atMs: topUpAt, source: "github", kind: "paid-total-top-up", cents: 1_300, tierName: null });
+assert.equal(buildSponsorHistory(toppedUp, now).active, true, "a top-up does not end an active sponsorship");
+assert.ok(formatSponsorHistory(buildSponsorHistory(toppedUp, now)).includes("- 31: $13 more paid on GitHub than its activity log shows · +1,300 Royal Sigils"));
+assert.equal(withGithubPaidTotal(modeled, 300, topUpAt), modeled, "a lower GitHub total never takes modeled credit back");
+assert.equal(withGithubPaidTotal(modeled, null, topUpAt), modeled, "unreadable totals leave the model as it is");
 
 // Patreon: paid charges count, failed ones do not; a delete is a cancellation.
 const patreon = patreonEventsFromPledges([
@@ -161,6 +195,21 @@ assert.equal(oneTimeFallback?.totalCents, 2_500);
 			return new Response("Request forbidden by administrative rules.", { status: 403 });
 		}
 		const body = typeof init?.body === "string" ? init.body : "";
+		if (body.includes("lifetimeReceivedSponsorshipValues")) {
+			return new Response(
+				JSON.stringify({
+					data: {
+						repositoryOwner: {
+							lifetimeReceivedSponsorshipValues: {
+								pageInfo: { hasNextPage: false, endCursor: null },
+								nodes: [{ amountInCents: 500, sponsor: { login: "NewDonor" } }],
+							},
+						},
+					},
+				}),
+				{ status: 200, headers: { "content-type": "application/json" } },
+			);
+		}
 		if (body.includes("isSponsoredBy")) {
 			return new Response(
 				JSON.stringify({ data: { repositoryOwner: { isSponsoredBy: true } } }),
@@ -191,11 +240,11 @@ assert.equal(oneTimeFallback?.totalCents, 2_500);
 
 	try {
 		const events = await fetchGithubSponsorEvents("newdonor", Date.parse("2026-12-26T00:00:00Z"));
-		assert.equal(events.length, 1);
+		assert.equal(events.length, 1, "GitHub's $5 total matches the one-time payment, so no top-up");
 		assert.equal(events[0]?.cents, 500);
 		const direct = await getDirectSponsorMatch("newdonor");
 		assert.equal(direct.isSponsor, true);
-		assert.equal(seenUserAgents.length, 2);
+		assert.equal(seenUserAgents.length, 3, "activity log, paid totals and the direct sponsor check");
 		assert.ok(seenUserAgents.every((ua) => ua.length > 0), "every GitHub request sends a User-Agent");
 	} finally {
 		globalThis.fetch = previousFetch;
