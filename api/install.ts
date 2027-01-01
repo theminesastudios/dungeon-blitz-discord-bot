@@ -3,13 +3,13 @@
  *
  * The link server owners should use, because a bare invite installs the bot with
  * no channel permissions, and `/lobby guild` then cannot link a channel. The game
- * server carries a linked guild's chat with this bot's token, which needs:
+ * server still carries existing webhook links with this bot's token, which needs:
  *
  *   View Channel, Read Message History — read what is written in the channel
  *   Manage Webhooks                    — post game lines under the player's name
  *
- * Discord treats the permissions as a request: a server admin can still narrow
- * them, per channel too.
+ * Native links need channel visibility, not webhook permissions. Discord treats
+ * the permissions as a request: a server admin can still narrow them per channel.
  */
 
 const DISCORD_AUTHORIZE_URL = "https://discord.com/oauth2/authorize";

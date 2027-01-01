@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import {
 	checkGuildChatChannel,
+	fetchGuildChatLinks,
 	parseGuildChatLinks,
 	setGuildChatLink,
 } from "../src/utils/gameGuildChat.js";
-import { buildGuildChatResultEmbed } from "../src/commands/guild-chat.js";
+import { buildGuildChatResultEmbed, buildGuildChatStatusEmbed } from "../src/commands/guild-chat.js";
 
 /*
- * The game server carries a linked guild's chat itself, without the launcher.
  * Worth pinning: a channel that cannot be linked (age-restricted, not a text
  * channel, another server) is refused before the game server is asked; the game
- * server's `status`, `relay` and `readsChannel` are read; a live link never
- * mentions needing the launcher; and a link that is not live never claims to be.
+ * server's `status`, `relay` and `readsChannel` distinguish pending native,
+ * linked native, and legacy webhook links.
  */
 
 const GUILD = "Dragon Slayers";
@@ -27,8 +27,14 @@ const row = (overrides: Record<string, unknown> = {}) => ({
 	updatedBy: "Neo (<@123456789012345678>)",
 	lobbyId: "1700000000000000001",
 	status: "pending",
+	relay: false,
+	readsChannel: null,
 	...overrides,
 });
+
+const webhookRow = row({ status: "linked", lobbyId: null, relay: true, readsChannel: true });
+const statusField = (embed: { fields: Array<{ name: string; value: string }> }) =>
+	embed.fields.find((field) => field.name === "Status")?.value;
 
 // The server's rows: the lobby and its state ride along; an older server sends neither.
 {
@@ -75,9 +81,13 @@ try {
 	assert.equal((await checkGuildChatChannel("1400000000000000005", { guildId: SERVER })).ok, false, "not another server's channel");
 	assert.equal((await checkGuildChatChannel("1400000000000000009", { guildId: SERVER })).ok, false, "not one the bot cannot see");
 
-	// The link, as the game server answers it.
+	// The game server reports the webhook link before an explicit relink.
 	let sent: { url: string; body: any; auth: string } | null = null;
 	globalThis.fetch = async (input, init) => {
+		if ((init?.method ?? "GET") === "GET") {
+			assert.equal(String(input), "https://game.example.com/api/admin/guild-chat");
+			return new Response(JSON.stringify({ links: [webhookRow] }), { status: 200 });
+		}
 		sent = {
 			url: String(input),
 			body: JSON.parse(String(init?.body ?? "{}")),
@@ -85,6 +95,12 @@ try {
 		};
 		return new Response(JSON.stringify({ links: [row()] }), { status: 200 });
 	};
+	const [webhookLink] = await fetchGuildChatLinks();
+	const webhookStatus = buildGuildChatStatusEmbed(GUILD, webhookLink);
+	assert.equal(statusField(webhookStatus), "Linked — legacy webhook relay");
+	assert.match(webhookStatus.description ?? "", /doesn't require the launcher/);
+	assert.match(webhookStatus.description ?? "", /Run `\/lobby guild` with this channel again to switch to Discord Linked Lobby/);
+
 	const result = await setGuildChatLink({
 		guildName: GUILD,
 		guildId: SERVER,
@@ -97,15 +113,20 @@ try {
 	assert.equal(sent!.auth, "Bearer test-secret");
 	assert.equal(sent!.body.requestedBy, "Neo (<@123456789012345678>)", "the server checks the Guild Master named here");
 
-	// An older game server's pending link does not claim the channel is live.
+	// Relinking returned a new native lobby, not a live channel.
 	const pendingEmbed = buildGuildChatResultEmbed(GUILD, result, { channelId: CHANNEL });
-	assert.match(pendingEmbed.description ?? "", /older version/, "the reply says the game server is behind");
+	assert.match(pendingEmbed.description ?? "", /Discord Linked Lobby/);
+	assert.match(pendingEmbed.description ?? "", /Guild Master: open Dungeon Blitz from the launcher, signed in to Discord with the same account/);
+	assert.doesNotMatch(pendingEmbed.description ?? "", /older version|webhook/);
 	assert.match(pendingEmbed.description ?? "", /nothing reaches the channel/);
 	assert.ok(
 		!JSON.stringify(pendingEmbed.fields).includes('"Linked"'),
 		"the Status field does not read linked",
 	);
 	assert.equal(pendingEmbed.title, "Guild chat link pending", "and the headline does not claim it is linked");
+	const pendingStatus = buildGuildChatStatusEmbed(GUILD, parseGuildChatLinks({ links: [row()] })[0]);
+	assert.equal(statusField(pendingStatus), "Pending — Discord Linked Lobby");
+	assert.match(pendingStatus.description ?? "", /Guild Master: open Dungeon Blitz from the launcher, signed in to Discord/);
 
 	const legacyEmbed = buildGuildChatResultEmbed(
 		GUILD,
@@ -118,10 +139,11 @@ try {
 
 	const linkedEmbed = buildGuildChatResultEmbed(
 		GUILD,
-		{ outcome: "stored", links: parseGuildChatLinks({ links: [row({ status: "linked", lobbyId: null, relay: true, readsChannel: true })] }) },
+		{ outcome: "stored", links: [webhookLink] },
 		{ channelId: CHANNEL },
 	);
-	assert.match(linkedEmbed.description ?? "", /under their character's name/, "a linked one says how the channel works");
+	assert.equal(statusField(linkedEmbed), "Linked — legacy webhook relay");
+	assert.match(linkedEmbed.description ?? "", /under each member's character name/, "a webhook link says how the channel works");
 	assert.match(linkedEmbed.description ?? "", /browser, Discord or launcher/, "and that it works everywhere");
 	assert.doesNotMatch(linkedEmbed.description ?? "", /Message Content/);
 	assert.match(linkedEmbed.description ?? "", /Officer chat stays in game/);
@@ -129,20 +151,39 @@ try {
 
 	const oneWayEmbed = buildGuildChatResultEmbed(
 		GUILD,
-		{ outcome: "stored", links: parseGuildChatLinks({ links: [row({ status: "linked", relay: true, readsChannel: false })] }) },
+		{ outcome: "stored", links: parseGuildChatLinks({ links: [{ ...webhookRow, readsChannel: false }] }) },
 		{ channelId: CHANNEL },
 	);
 	assert.match(oneWayEmbed.description ?? "", /Message Content intent/, "a bot that cannot read the channel says so");
+	assert.doesNotMatch(oneWayEmbed.description ?? "", /Messages from the channel reach guild chat/);
 
-	const oldEmbed = buildGuildChatResultEmbed(
+	const nativeLinks = parseGuildChatLinks({ links: [row({ status: "linked" })] });
+	const nativeEmbed = buildGuildChatResultEmbed(
 		GUILD,
-		{ outcome: "stored", links: parseGuildChatLinks({ links: [row({ status: "linked" })] }) },
+		{ outcome: "stored", links: nativeLinks },
 		{ channelId: CHANNEL },
 	);
-	assert.match(oldEmbed.description ?? "", /Run `\/lobby guild` with the channel again/, "an older link says how to move off the launcher");
+	assert.equal(nativeEmbed.title, "Guild chat linked");
+	assert.equal(statusField(nativeEmbed), "Linked — Discord Linked Lobby");
+	assert.match(nativeEmbed.description ?? "", /from the launcher signed in to Discord talk there as themselves/);
+	assert.doesNotMatch(nativeEmbed.description ?? "", /webhook|finish|run this command again/i);
+	const nativeStatus = buildGuildChatStatusEmbed(GUILD, nativeLinks[0]);
+	assert.equal(statusField(nativeStatus), "Linked — Discord Linked Lobby");
+	assert.match(nativeStatus.description ?? "", /Officer chat stays in game/);
 
 	const unlinkedEmbed = buildGuildChatResultEmbed(GUILD, { outcome: "stored", links: [] }, { channelId: null });
 	assert.equal(unlinkedEmbed.title, "Guild chat unlinked");
+	const unlinkedStatus = buildGuildChatStatusEmbed(GUILD, null);
+	assert.equal(unlinkedStatus.fields.find((field) => field.name === "Linked channel")?.value, "Not linked");
+	assert.match(unlinkedStatus.description ?? "", /Discord Linked Lobby/);
+
+	const refusedEmbed = buildGuildChatResultEmbed(GUILD, {
+		outcome: "failed",
+		status: 502,
+		error: "Discord did not create a lobby.",
+	}, { channelId: CHANNEL });
+	assert.equal(refusedEmbed.title, "Guild chat not linked");
+	assert.match(refusedEmbed.description, /Discord did not create a lobby/);
 } finally {
 	globalThis.fetch = originalFetch;
 	if (originalBaseUrl === undefined) delete process.env.GAME_SERVER_BASE_URL;

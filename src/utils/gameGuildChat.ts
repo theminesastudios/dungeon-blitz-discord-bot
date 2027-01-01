@@ -1,18 +1,11 @@
 /**
  * The Discord channel an in-game guild's chat is linked to, for `/lobby guild`.
  *
- * The game server carries the chat itself: a member's line is posted in the
- * channel through a webhook, under their character's name, and what people write
- * in the channel reaches the guild in game tagged `[Discord]`. That works for
- * everyone, however they play (browser, Discord Activity, launcher). Officer chat
- * never leaves the game.
- *
- * `POST /api/admin/guild-chat` links the channel, and the link is live at once
- * (`relay: true`). A link made before the relay has a Discord lobby instead
- * (`relay` false or absent), which only members on the launcher speak through;
- * running `/lobby guild #channel` again replaces it. Which channel is linkable is
- * checked here, with Discord, before the server is asked; the server checks it
- * again, and that the bot has the permissions it needs there.
+ * `POST /api/admin/guild-chat` creates or reuses the guild's Discord lobby.
+ * A native link is pending until the Guild Master finishes it in the launcher,
+ * which also carries guild chat for Discord-signed-in members. Existing webhook
+ * links (`relay: true`, `lobbyId: null`) keep working until explicitly relinked.
+ * The channel is checked here and on the game server.
  *
  * Who may link is settled here and on the game server: the command reads the
  * caller's save and only sends the name of the in-game guild one of their
@@ -37,7 +30,7 @@ const DISCORD_READ_TIMEOUT_MS = 6_000;
 const GUILD_TEXT_CHANNEL_TYPE = 0;
 
 /**
- * The game server checks the channel and makes its webhook with Discord
+ * The game server checks the channel and provisions the Discord lobby
  * before it answers, so a link takes longer than the other admin routes.
  */
 const GUILD_CHAT_LINK_TIMEOUT_MS = 20_000;
@@ -50,18 +43,18 @@ export type GuildChatLink = {
 	channelName: string | null;
 	updatedAt: string;
 	updatedBy: string | null;
-	/** The guild's Discord lobby, for a link made before the relay. */
+	/** The guild's Discord lobby; null for a webhook-only link. */
 	lobbyId: string | null;
 	/**
 	 * `pending` until the Guild Master's launcher links the lobby to the channel;
 	 * null from a game server too old to report it.
 	 */
 	status: "linked" | "pending" | null;
-	/** The game server carries the chat itself; false for an older link or server. */
+	/** The game server carries an existing webhook-only link itself. */
 	relay: boolean;
 	/**
 	 * Whether Discord lets the bot read the channel's text (the Message Content
-	 * intent); null when unknown.
+	 * intent); null when unknown or when the link uses a Discord lobby.
 	 */
 	readsChannel: boolean | null;
 };
