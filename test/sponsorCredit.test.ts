@@ -94,12 +94,19 @@ const oneTimeThenMonthly = githubEventsFromActivities(
 );
 assert.deepEqual(
 	oneTimeThenMonthly.map((event) => event.kind),
-	["one-time", "subscribed", "payment", "tier-change", "prorated-upgrade", "payment", "payment"],
+	["one-time", "subscribed", "tier-change", "prorated-upgrade", "payment", "payment"],
+	"the switch itself is not credited a full month: GitHub prorates it to the sponsor's billing date",
 );
 assert.equal(oneTimeThenMonthly.find((event) => event.kind === "prorated-upgrade")?.cents, 1_000, "half of the $20 difference for half of April");
 const oneTimeThenMonthlyHistory = buildSponsorHistory(oneTimeThenMonthly, now);
-assert.equal(oneTimeThenMonthlyHistory.totalCents, 2_000 + 500 + 1_000 + 2_500 + 2_500, "one-time, 1 Apr at $5, prorated upgrade, May and Jun at $25");
+assert.equal(oneTimeThenMonthlyHistory.totalCents, 2_000 + 1_000 + 2_500 + 2_500, "one-time, prorated upgrade, May and Jun at $25");
 assert.equal(oneTimeThenMonthlyHistory.active, true);
+// GitHub charged $2.50 for the rest of the sponsor's billing month at the switch: its paid total
+// credits exactly that, so the switch is neither skipped nor over-credited.
+assert.equal(
+	buildSponsorHistory(withGithubPaidTotal(oneTimeThenMonthly, 2_000 + 250 + 1_000 + 2_500 + 2_500, now), now).totalCents,
+	2_000 + 250 + 1_000 + 2_500 + 2_500,
+);
 
 // GitHub's own lifetime total tops up what the activity model misses (GitHub bills on the
 // sponsor's account billing date and prorates upgrades itself), and never lowers it.
@@ -112,6 +119,19 @@ assert.equal(buildSponsorHistory(toppedUp, now).active, true, "a top-up does not
 assert.ok(formatSponsorHistory(buildSponsorHistory(toppedUp, now)).includes("- 31: $13 more paid on GitHub than its activity log shows · +1,300 Royal Sigils"));
 assert.equal(withGithubPaidTotal(modeled, 300, topUpAt), modeled, "a lower GitHub total never takes modeled credit back");
 assert.equal(withGithubPaidTotal(modeled, null, topUpAt), modeled, "unreadable totals leave the model as it is");
+
+// A refund is never credited back by a paid total that predates it (or that counts it as paid):
+// $5 once, refunded, while GitHub's total still says $5.
+const refunded = githubEventsFromActivities(
+	[
+		activity("NEW_SPONSORSHIP", "2026-05-01T00:00:00Z", { monthlyPriceInCents: 500, isOneTime: true, name: "$5 one-time" }),
+		activity("REFUND", "2026-05-03T00:00:00Z", { monthlyPriceInCents: 500, isOneTime: true, name: "$5 one-time" }),
+	],
+	now,
+);
+assert.equal(buildSponsorHistory(refunded, now).totalCents, 0);
+assert.equal(withGithubPaidTotal(refunded, 500, topUpAt), refunded, "the stale $5 total does not restore the refund");
+assert.equal(buildSponsorHistory(withGithubPaidTotal(refunded, 1_500, topUpAt), now).totalCents, 1_000, "a later $10 still tops up");
 
 // Patreon: paid charges count, failed ones do not; a delete is a cancellation.
 const patreon = patreonEventsFromPledges([

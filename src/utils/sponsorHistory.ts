@@ -82,7 +82,8 @@ type RunningGithubSponsorship = {
  * difference until the next modeled billing date; a downgrade moves no money and only lowers
  * later renewal projections. A one-time sponsorship is one payment. A one-time sponsor who
  * switches to a monthly tier keeps the same sponsorship, so GitHub can log it as a tier change and
- * not as a new sponsorship; that tier change starts the monthly sponsorship.
+ * not as a new sponsorship; that tier change starts the monthly sponsorship, and its prorated first
+ * charge is left to GitHub's paid total.
  */
 export function githubEventsFromActivities(
 	activities: GithubSponsorActivity[],
@@ -131,7 +132,8 @@ export function githubEventsFromActivities(
 		running = null;
 	};
 
-	const startMonthly = (atMs: number, cents: number, tierName: string | null) => {
+	/** `firstChargeCents` is what the start is credited; later renewals are priced at `cents`. */
+	const startMonthly = (atMs: number, cents: number, tierName: string | null, firstChargeCents = cents) => {
 		close(atMs);
 		events.push({
 			atMs,
@@ -140,7 +142,9 @@ export function githubEventsFromActivities(
 			cents: 0,
 			tierName,
 		});
-		events.push({ atMs, source: "github", kind: "payment", cents, tierName });
+		if (firstChargeCents > 0) {
+			events.push({ atMs, source: "github", kind: "payment", cents: firstChargeCents, tierName });
+		}
 		everSubscribed = true;
 		running = {
 			startMs: atMs,
@@ -172,8 +176,11 @@ export function githubEventsFromActivities(
 			case "TIER_CHANGE":
 				if (!tier || tier.isOneTime) break;
 				if (!running) {
-					// From a one-time tier to a monthly one: the monthly sponsorship starts here.
-					startMonthly(activity.atMs, cents, tierName);
+					// From a one-time tier to a monthly one: the monthly sponsorship starts here. GitHub
+					// charges a personal sponsor only the prorated part of this first month, up to their
+					// own billing date, which the log does not give. So the first charge is not assumed;
+					// GitHub's paid total (`withGithubPaidTotal`) credits what was really charged.
+					startMonthly(activity.atMs, cents, tierName, 0);
 					break;
 				}
 				flushDueCharges(activity.atMs);
@@ -207,11 +214,17 @@ export function githubEventsFromActivities(
  * sponsor really paid. GitHub's per-sponsor lifetime total is the real amount, so when it is higher
  * the difference is credited as one top-up. It never lowers the modeled total, because modeled
  * credit may already have been spent on packs.
+ *
+ * Refunds in the log are taken off GitHub's total before comparing: the totals are read apart from
+ * the log and may predate a refund, and GitHub does not say whether they net refunds out. So a
+ * refund can never be credited back; at worst a refunded sponsor's top-up is smaller than it could be.
  */
 export function withGithubPaidTotal(events: SponsorEvent[], paidCents: number | null, atMs: number): SponsorEvent[] {
 	if (paidCents === null || !Number.isFinite(paidCents)) return events;
-	const modeledCents = events.filter((event) => event.source === "github").reduce((sum, event) => sum + event.cents, 0);
-	const missingCents = Math.round(paidCents) - modeledCents;
+	const github = events.filter((event) => event.source === "github");
+	const modeledCents = github.reduce((sum, event) => sum + event.cents, 0);
+	const refundedCents = github.filter((event) => event.kind === "refund").reduce((sum, event) => sum + Math.abs(event.cents), 0);
+	const missingCents = Math.round(paidCents) - refundedCents - modeledCents;
 	if (missingCents <= 0) return events;
 	return [...events, { atMs, source: "github", kind: "paid-total-top-up", cents: missingCents, tierName: null }];
 }
