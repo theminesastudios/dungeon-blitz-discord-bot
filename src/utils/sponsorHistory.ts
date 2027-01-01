@@ -106,7 +106,8 @@ export function githubEventsFromActivities(
 		.sort((a, b) => a.atMs - b.atMs);
 
 	const events: SponsorEvent[] = [];
-	let running: RunningGithubSponsorship | null = null;
+	// Assigned inside startMonthly too, so the type is widened for the checks after it.
+	let running = null as RunningGithubSponsorship | null;
 	let everSubscribed = false;
 
 	const flushDueCharges = (endMs: number) => {
